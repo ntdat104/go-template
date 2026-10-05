@@ -1,0 +1,82 @@
+# go-template
+
+Service template in Go — a rewrite of the Spring Boot `template` project.
+
+**Stack:** Go 1.26 · chi · pgx + sqlc · goose · go-redis · otter · franz-go (Kafka) · slog · validator · Prometheus
+
+Why these choices, the folder layout and the Java → Go mapping are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Features
+
+- REST API with a standard `{meta, data}` envelope, business error codes and i18n messages (`Accept-Language: en|vi`)
+- Request validation with per-constraint error codes (`errcode` struct tag)
+- PostgreSQL with type-safe SQL (sqlc), embedded migrations (goose), explicit transactions with after-commit hooks
+- Transactional **outbox** → Kafka → idempotent **inbox**, with relay/sweeper, retries and dead-letter topic
+- Redis cache-aside with stampede protection, in-process cache (otter ≈ Caffeine)
+- Local and distributed (Redis) semaphores, leak-free on crashes
+- Outbound HTTP client with timeouts and request-id propagation
+- Background goroutines and bounded worker pool, both drained on shutdown
+- Health probes (`/actuator/health`, `/liveness`, `/readiness`), Prometheus metrics (`/actuator/prometheus`)
+- Structured JSON logs with request id, graceful shutdown, distroless non-root image
+
+## Quick start
+
+```bash
+make env          # create .env from .env.example
+make infra-up     # postgres, redis, kafka (+ redis-insight :5540, kafka-ui :8081)
+make run          # migrations run on startup, API on :8080
+```
+
+Then try the requests in [`api.http`](api.http) (VS Code REST Client / IntelliJ HTTP client).
+
+Everything in Docker, app included:
+
+```bash
+make up           # docker compose --profile app up -d --build
+```
+
+No `make`? Every target is a one-liner in the [Makefile](Makefile), e.g. `go run ./cmd/api`.
+
+## Common tasks
+
+| Task | Command |
+|---|---|
+| Run tests | `make test` (race detector enabled when gcc is available) |
+| Lint / format | `make lint` / `make fmt` |
+| New migration | `make migrate-create name=add_users` then edit `db/migrations/*_add_users.sql` |
+| Apply / roll back / status | `make migrate-up` / `make migrate-down` / `make migrate-status` |
+| Regenerate DB code after editing `db/queries` or migrations | `make sqlc` |
+| Build binaries / image | `make build` / `make docker-build` |
+
+## Adding a feature (example: `orders`)
+
+1. Migration: `make migrate-create name=create_orders`, write the `CREATE TABLE`.
+2. Queries: add `db/queries/orders.sql` (`-- name: GetOrder :one` ...), run `make sqlc`.
+3. Error codes: add constants in `internal/apperr/code.go` and messages in `internal/i18n/locales/{en,vi}.json`.
+4. Service: `internal/service/order.go` — use `store.InTx` for writes, `outbox.Enqueue` to emit events.
+5. Handler: `internal/transport/http/handler/order.go` with a `Routes(r chi.Router)` method; return errors, don't write them.
+6. Wire it in `internal/app/app.go` (`NewRouter(..., handler.NewOrder(...))`).
+7. Consuming events: `inbox.Register(domain.EventX, processor)` — processors must be idempotent.
+
+## Configuration
+
+All settings are environment variables (see [.env.example](.env.example) and `internal/config/config.go` for
+every option and its default). Real env vars override `.env`; `.env` is never baked into the image.
+
+## Response format
+
+```json
+{
+  "meta": {
+    "serviceCode": "template",
+    "requestId": "01a10c71d0867261b71b74b3de71cfd0",
+    "timestamp": 1791210147974,
+    "datetime": "2026-10-05 21:22:27.974",
+    "code": 4000010,
+    "message": "Invalid parameter",
+    "errors": [{ "field": "channel", "rejectedValue": "FAX", "code": 4000031, "message": "Invalid channel FAX" }]
+  }
+}
+```
+
+Error codes have 7 digits; the first three are the HTTP status (`4000010` → 400, `4040001` → 404).

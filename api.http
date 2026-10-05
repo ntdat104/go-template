@@ -1,0 +1,154 @@
+@host = http://localhost:18080
+
+### Health (Spring Actuator compatible)
+GET {{host}}/actuator/health
+
+### Liveness / readiness probes
+GET {{host}}/actuator/health/readiness
+
+### Prometheus metrics
+GET {{host}}/actuator/prometheus
+
+### Business error (EMAIL_REQUIRED)
+GET {{host}}/api/v1/test
+Accept-Language: vi
+
+### Path variable type mismatch -> 4000001
+GET {{host}}/api/v1/test/abc
+
+### Path variable OK
+GET {{host}}/api/v1/test/42
+
+### Missing required query param -> 4000002
+GET {{host}}/api/v1/test/request-param
+
+### Query params
+GET {{host}}/api/v1/test/request-param?status=ACTIVE&page=1&size=10
+
+### Body validation -> 4000010 + errors[]
+POST {{host}}/api/v2/test
+Content-Type: application/json
+Accept-Language: vi
+
+{
+  "name": "",
+  "channel": "FAX",
+  "inputData": {}
+}
+
+### Body validation OK
+POST {{host}}/api/v2/test
+Content-Type: application/json
+
+{
+  "tenantCode": "T1",
+  "name": "Workflow",
+  "channel": "WEB",
+  "inputData": { "a": 1 }
+}
+
+###############################################
+# Goroutines / worker pool (≈ virtual / platform threads)
+###############################################
+
+### Runtime info
+GET {{host}}/api/v1/thread
+
+### Fire-and-forget goroutine (tracked for graceful shutdown)
+GET {{host}}/api/v1/thread/virtual
+
+### Bounded worker pool for CPU-bound work
+GET {{host}}/api/v1/thread/platform
+
+###############################################
+# Local cache (otter ≈ Caffeine)
+###############################################
+
+### Put
+GET {{host}}/api/v1/caffein/put
+
+### Get if present
+GET {{host}}/api/v1/caffein/get-if-present
+
+### Get with loader
+GET {{host}}/api/v1/caffein/get
+
+### Invalidate
+GET {{host}}/api/v1/caffein/invalidate
+
+###############################################
+# Outbound HTTP (≈ Feign)
+###############################################
+
+### randomuser.me
+GET {{host}}/api/v1/randomuser/generate
+
+###############################################
+# DB + transactional outbox -> Kafka -> inbox
+###############################################
+
+### Create (row + outbox event in one transaction)
+POST {{host}}/api/v1/system/config
+X-Request-ID: demo-request-1
+
+### List
+GET {{host}}/api/v1/system/config
+Accept-Language: vi
+
+###############################################
+# Redis
+###############################################
+
+### Cached (≈ @Cacheable): first call ~3s, then ~0ms
+GET {{host}}/api/v1/redis/uuid123
+
+### Evict (≈ @CacheEvict)
+DELETE {{host}}/api/v1/redis/uuid123
+
+### Manual cache-aside
+GET {{host}}/api/v1/redis/manual/uuid123
+
+### Manual evict
+DELETE {{host}}/api/v1/redis/manual/uuid123
+
+### Data structures demo
+GET {{host}}/api/v1/redis/demo
+
+###############################################
+# Local semaphore: 3 permits, FIFO fair
+###############################################
+
+### Blocking (each request holds a permit ~2s)
+GET {{host}}/api/v1/semaphore/local/ORDER-001
+
+### Timeout 500ms + fallback
+GET {{host}}/api/v1/semaphore/local/fallback/ORDER-002
+
+### No return value
+GET {{host}}/api/v1/semaphore/local/notify/USER-001
+
+### 6 concurrent tasks on 3 permits -> expect 3 ACQUIRED, 3 FALLBACK
+GET {{host}}/api/v1/semaphore/local/burst?concurrency=6&holdMillis=1000&timeoutMillis=500
+
+### 6 concurrent tasks, long enough wait -> 6 ACQUIRED, totalMillis ~2000
+GET {{host}}/api/v1/semaphore/local/burst?concurrency=6&holdMillis=1000&timeoutMillis=5000
+
+###############################################
+# Distributed semaphore (Redis sorted set + leases)
+###############################################
+
+### Place order (key semaphore:trade-order-limit, 10 permits)
+GET {{host}}/api/v1/semaphore/distributed/ORDER-100
+
+### 6 concurrent tasks on 3 global permits -> 3 ACQUIRED, 3 FALLBACK
+# Unlike Redisson trySetPermits, `permits` applies on every call: no need to delete the key to change it.
+GET {{host}}/api/v1/semaphore/distributed/burst?key=semaphore:test-burst&permits=3&concurrency=6&holdMillis=1000&timeoutMillis=500
+
+### Independent key
+GET {{host}}/api/v1/semaphore/distributed/burst?key=semaphore:test-other&permits=1&concurrency=4&holdMillis=500&timeoutMillis=300
+
+### Blocking (key semaphore:trade-order-blocking, 5 permits)
+GET {{host}}/api/v1/semaphore/distributed/blocking/ORDER-200
+
+### Blocking burst: 6 tasks on 2 permits -> all ACQUIRED, totalMillis ~1500
+GET {{host}}/api/v1/semaphore/distributed/blocking/burst?key=semaphore:test-blocking-burst&permits=2&concurrency=6&holdMillis=500
