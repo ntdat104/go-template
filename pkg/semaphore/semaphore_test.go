@@ -60,7 +60,7 @@ func newRedis(t *testing.T) redis.UniversalClient {
 
 func TestDistributedBurst(t *testing.T) {
 	rdb := newRedis(t)
-	// Two "instances" share the same key => permits are global.
+
 	a := NewDistributed(rdb, "sem:test", 3)
 	b := NewDistributed(rdb, "sem:test", 3)
 	var acq, fb atomic.Int32

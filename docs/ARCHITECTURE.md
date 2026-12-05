@@ -9,8 +9,9 @@ Kafka outbox/inbox, HTTP client, async) nhưng viết theo **idiom của Go**, k
 
 1. **Thư viện chuẩn trước, framework sau.** Go không cần DI container, AOP hay annotation.
    Dependency được nối tay ở một chỗ duy nhất (`internal/app`), dễ đọc, dễ debug, không "magic".
-2. **Explicit hơn implicit.** `@Transactional`, `@Cacheable`, `@Async` được thay bằng các lời gọi
-   tường minh (`store.InTx`, `cache.GetOrLoad`, `runner.Go`) — nhìn code là biết chuyện gì xảy ra.
+2. **Explicit hơn implicit.** `@Transactional`, `@VersionCache`, `@DistributedLock`, `@Retryable`, `@LogsActivity`, `@Async`
+   được thay bằng các lời gọi/wrapper tường minh (`store.InTx`, `versioncache.Load`, `redislock.Do`, `retry.Do`,
+   `activitylog.Call`, `runner.Go`) — nhìn code là biết chuyện gì xảy ra và theo thứ tự nào.
 3. **`context.Context` xuyên suốt.** Request id, ngôn ngữ, deadline, cancel đều đi qua context
    (thay cho `MDC` / `ThreadLocal` / `LocaleContextHolder`).
 4. **12-factor.** Cấu hình qua biến môi trường, log JSON ra stdout, một binary tĩnh, graceful shutdown.
@@ -27,8 +28,11 @@ Kafka outbox/inbox, HTTP client, async) nhưng viết theo **idiom của Go**, k
 | Logging | zap, zerolog, **log/slog** | **slog** (stdlib) | Structured, nhanh, không thêm dependency; handler tự gắn `request_id` từ context. JSON handler tự escape CRLF ⇒ không cần `CRLFLogConverter`. |
 | Validation | tự viết, ozzo-validation, **go-playground/validator** | **validator v10** | Chuẩn de-facto; thêm tag `errcode` để map từng constraint → mã lỗi nghiệp vụ, tag `enum` thay `@ValidEnum`. |
 | i18n | go-i18n, **x/text/language + catalog JSON nhúng** | catalog JSON + `x/text` | Chỉ cần tra message theo code + `Accept-Language`; giữ placeholder `{}` như SLF4J để port message cũ. |
-| Redis | redigo, rueidis, **go-redis v9** | **go-redis v9** | Client chính thức, pipeline/Lua/cluster đầy đủ. Không bọc lại từng lệnh như `RedisService` (go-redis đã đủ gọn), chỉ thêm helper có giá trị: JSON, cache-aside + singleflight, SCAN-delete. |
-| Local cache | ristretto, golang-lru, **otter v2** | **otter v2** | Thiết kế theo Caffeine (S3-FIFO, expire-after-write, loader chống stampede) ⇒ tương đương 1-1 với `Caffeine`. |
+| Redis | redigo, rueidis, **go-redis v9** | **go-redis v9** | Client chính thức, pipeline/transaction (WATCH/MULTI)/cluster đầy đủ. Không bọc lại từng lệnh như `RedisService`; chỉ thêm package có giá trị: `versioncache`, `redislock`, `semaphore`. **Không dùng Lua script** (EVAL/EVALSHA): mọi thao tác cần nguyên tử dùng lệnh đơn (`SET NX PX`, `INCR`, `ZADD XX`) hoặc giao dịch lạc quan WATCH/MULTI/EXEC. |
+| Cache | `@Cacheable` kiểu cũ, local cache, **version cache trên Redis** | **`pkg/versioncache`** | Giống `@VersionCache` của bản Java: key dữ liệu gắn version, ghi chỉ cần `INCR` version là vô hiệu toàn bộ biến thể của scope đó, không cần SCAN/DEL. Chỉ dùng Redis (không local cache, không pub/sub) nên đúng khi chạy nhiều pod; single-flight trong process chỉ là tối ưu. |
+| Distributed lock | redsync, **tự viết** | **`pkg/redislock`** | `SET NX PX` + token chủ sở hữu, watchdog gia hạn lease khi đang giữ (≈ Redisson `leaseTime=-1`), nhả bằng WATCH/GET/MULTI/DEL (chỉ chủ sở hữu mới xoá được), không Lua. |
+| Retry | avast/retry-go, cenkalti/backoff, **tự viết** | **`pkg/retry`** | Vài chục dòng, cùng tham số với Spring `@Retryable` (maxRetries, delay, jitter, multiplier, maxDelay); bọc **ngoài** `store.InTx` nên mỗi lần thử là một transaction mới. |
+| Activity log | interceptor riêng từng handler, **middleware + wrapper** | **`pkg/activitylog`** | Middleware chi cho mọi route `/api/**` (≈ `@LogsActivity(type = HTTP)`), `activitylog.Call/Run` cho method service (≈ `@LogsActivity`). Lỗi serialize không bao giờ làm hỏng request. |
 | Distributed semaphore | redsync (chỉ là lock), port Redisson RSemaphore (counter), **ZSET + lease** | **Tự viết: Redis sorted set + lease + watchdog** | Semaphore kiểu counter (Redisson) **rò permit** nếu instance chết khi đang giữ. ZSET lưu thời điểm hết hạn của từng holder, tự dọn holder chết; watchdog gia hạn lease khi tác vụ chạy lâu. Dùng `TIME` của Redis ⇒ không phụ thuộc lệch đồng hồ giữa các máy. |
 | Local semaphore | channel, **x/sync/semaphore** | **x/sync/semaphore** | Weighted semaphore FIFO-fair, hỗ trợ `context` (timeout/cancel) ⇒ tương đương `Semaphore(n, true)`. |
 | Kafka | sarama, confluent-kafka-go (cgo), segmentio/kafka-go, **franz-go** | **franz-go** | Pure Go (không cgo ⇒ image distroless), hiệu năng cao nhất, idempotent producer mặc định, kiểm soát commit/rebalance chi tiết (`BlockRebalanceOnPoll`), có admin client tạo topic. |
@@ -55,7 +59,7 @@ internal/                         (code nghiệp vụ, không cho module khác i
   apperr/         mã lỗi 7 chữ số (3 số đầu = HTTP status) + kiểu lỗi
   i18n/           catalog message en/vi (embed)
   repository/     Store + transaction (InTx/AfterCommit); db/ = code sqlc sinh ra
-  service/        use case (system config, demo cache/semaphore)
+  service/        use case (system config, version cache demo, products/locking, semaphore)
   messaging/
     outbox/       transactional outbox + relay
     inbox/        idempotent consumer + sweeper
@@ -63,7 +67,7 @@ internal/                         (code nghiệp vụ, không cho module khác i
   platform/       khởi tạo hạ tầng: logger, postgres, redis, kafka, httpclient
   transport/http/ router, middleware, handler, response envelope, bind/validate
 pkg/                              (thư viện tái sử dụng, không biết gì về nghiệp vụ)
-  async/ cache/ semaphore/ requestctx/ timeutil/ idgen/
+  async/ versioncache/ redislock/ retry/ activitylog/ semaphore/ requestctx/ timeutil/ idgen/
 ```
 
 Chiều phụ thuộc: `transport → service → repository/messaging → platform`, `domain`/`apperr` ở lõi.
@@ -86,9 +90,15 @@ Handler không chứa nghiệp vụ; service không biết HTTP.
 | `RequestIdFilter` + MDC | `middleware.RequestID` + `requestctx` + slog handler |
 | `@Async` (virtual thread) / `platformThreadExecutor` | `async.Runner.Go` / `async.Pool.Submit` |
 | `@EnableScheduling` | `async.Every(ctx, interval, fn)` |
-| Caffeine | otter v2 |
-| `@Cacheable` / `@CacheEvict` | `cache.Typed[T].GetOrLoad` / `.Evict` |
-| `RedisService` | go-redis trực tiếp + `pkg/cache` helpers |
+| `@VersionCache` / `@BumpVersion` (`VersionCacheAspect`) | `versioncache.Load[T](ctx, cache, key, loader)` / `cache.Bump` / `cache.BumpAfterCommit(ctx, tx, ...)` |
+| `CacheKey` (entity + TTL, `GLOBAL`) | `domain.CacheUser`, `domain.CacheSetting`, `domain.CacheScopeGlobal` |
+| `@LogsActivity(type = HTTP)` | `activitylog.Logger.Middleware` (gắn trong `NewRouter` cho `/api/**`) |
+| `@LogsActivity` (METHOD) | `activitylog.Call[T]` / `activitylog.Run` trong service |
+| `@DistributedLock` + `DistributedLockTemplate` (Redisson) | `redislock.Do[T](ctx, client, key, wait, fn)` (+ `service.withLock` map timeout → `4090001`) |
+| `@Retryable` + `RetryConfig.OptimisticLock` | `retry.DoValue(ctx, domain.OptimisticLockRetry, isConcurrentModification, ...)` |
+| `@Version` (JPA) | cột `version` + `UPDATE ... WHERE id = @id AND version = @version RETURNING *` (0 dòng ⇒ `4090003`) |
+| `AspectOrder` | thứ tự lồng hàm trong service: `activitylog.Call` → `versioncache.Load` / `retry.Do` / `withLock` → `store.InTx` |
+| `RedisService` | go-redis trực tiếp (đã bỏ demo `/api/v1/redis/demo`, `/manual`, `/caffein`) |
 | `SemaphoreTemplate` | `semaphore.NewLocal` + `semaphore.Do` / `DoWithTimeout` |
 | `DistributedSemaphoreTemplate` (Redisson) | `semaphore.NewDistributed` (ZSET + lease) |
 | `@FeignClient` | `internal/client/randomuser` + `platform/httpclient` |
@@ -114,7 +124,7 @@ Handler không chứa nghiệp vụ; service không biết HTTP.
   đẩy sang **dead-letter topic** `<topic>.DLT` kèm header lỗi (Java chỉ log rồi bỏ qua).
 - `BlockRebalanceOnPoll` ⇒ không xử lý trùng khi rebalance; topic được tạo tường minh (tắt auto-create).
 
-**Distributed semaphore** không rò permit khi instance crash (xem mục 2); `permits` áp dụng mỗi lần gọi
+**Distributed semaphore** không rò permit khi instance crash (xem mục 2), không dùng Lua (WATCH/MULTI/EXEC); `permits` áp dụng mỗi lần gọi
 (Redisson `trySetPermits` chỉ có tác dụng lần đầu — phải xoá key mới đổi được).
 
 **HTTP**

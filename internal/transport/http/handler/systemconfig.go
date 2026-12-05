@@ -15,7 +15,6 @@ import (
 	"github.com/ntdat104/go-template/pkg/timeutil"
 )
 
-// SystemConfig exposes system configurations (DB + outbox) and the external client sample.
 type SystemConfig struct {
 	rw         *response.Writer
 	svc        *service.SystemConfigService
@@ -32,7 +31,6 @@ func (h *SystemConfig) Routes(r chi.Router) {
 	r.Get("/api/v1/randomuser/generate", h.rw.Handle(h.generateUser))
 }
 
-// AuditResponse mirrors AbstractResponse of the Java template.
 type AuditResponse struct {
 	CreatedDateMs       int64  `json:"createdDateMs"`
 	CreatedDate         string `json:"createdDate"`

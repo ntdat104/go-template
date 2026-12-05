@@ -1,5 +1,3 @@
-// Package config loads configuration from environment variables (12-factor).
-// A local .env file is loaded first when present (never in production images).
 package config
 
 import (
@@ -25,7 +23,7 @@ type Config struct {
 
 type App struct {
 	Name        string `env:"APP_NAME"         envDefault:"template"`
-	Env         string `env:"APP_ENV"          envDefault:"dev"` // dev | prod
+	Env         string `env:"APP_ENV"          envDefault:"dev"`
 	ServiceCode string `env:"APP_SERVICE_CODE" envDefault:"template"`
 	TimeZone    string `env:"APP_TIME_ZONE"    envDefault:"Asia/Ho_Chi_Minh"`
 }
@@ -38,14 +36,14 @@ type HTTP struct {
 	IdleTimeout       time.Duration `env:"HTTP_IDLE_TIMEOUT"        envDefault:"120s"`
 	RequestTimeout    time.Duration `env:"HTTP_REQUEST_TIMEOUT"     envDefault:"60s"`
 	MaxBodyBytes      int64         `env:"HTTP_MAX_BODY_BYTES"      envDefault:"1048576"`
-	// ShutdownDelay keeps serving after readiness turns DOWN so load balancers can drain (k8s).
+
 	ShutdownDelay   time.Duration `env:"HTTP_SHUTDOWN_DELAY"   envDefault:"0s"`
 	ShutdownTimeout time.Duration `env:"HTTP_SHUTDOWN_TIMEOUT" envDefault:"30s"`
 }
 
 type Log struct {
-	Level  string `env:"LOG_LEVEL"  envDefault:"info"` // debug | info | warn | error
-	Format string `env:"LOG_FORMAT" envDefault:"json"` // json | text
+	Level  string `env:"LOG_LEVEL"  envDefault:"info"`
+	Format string `env:"LOG_FORMAT" envDefault:"json"`
 }
 
 type DB struct {
@@ -74,8 +72,7 @@ type Redis struct {
 	DialTimeout  time.Duration `env:"REDIS_DIAL_TIMEOUT"  envDefault:"2s"`
 	ReadTimeout  time.Duration `env:"REDIS_READ_TIMEOUT"  envDefault:"2s"`
 	WriteTimeout time.Duration `env:"REDIS_WRITE_TIMEOUT" envDefault:"2s"`
-	PoolSize     int           `env:"REDIS_POOL_SIZE"     envDefault:"0"` // 0 = 10 * GOMAXPROCS
-	CacheTTL     time.Duration `env:"REDIS_CACHE_TTL"     envDefault:"10m"`
+	PoolSize     int           `env:"REDIS_POOL_SIZE"     envDefault:"0"`
 }
 
 func (r Redis) Addr() string { return fmt.Sprintf("%s:%d", r.Host, r.Port) }
@@ -94,7 +91,6 @@ type Kafka struct {
 	DeadLetterEnabled bool          `env:"KAFKA_DLT_ENABLED"        envDefault:"true"`
 }
 
-// Relay configures the outbox relay / inbox sweeper.
 type Relay struct {
 	Interval    time.Duration `env:"RELAY_INTERVAL"     envDefault:"5s"`
 	StaleAfter  time.Duration `env:"RELAY_STALE_AFTER"  envDefault:"30s"`
@@ -102,9 +98,8 @@ type Relay struct {
 	MaxAttempts int32         `env:"RELAY_MAX_ATTEMPTS" envDefault:"10"`
 }
 
-// Worker configures the bounded pool used for CPU-bound background work.
 type Worker struct {
-	PoolSize  int `env:"WORKER_POOL_SIZE"  envDefault:"0"` // 0 = GOMAXPROCS
+	PoolSize  int `env:"WORKER_POOL_SIZE"  envDefault:"0"`
 	QueueSize int `env:"WORKER_QUEUE_SIZE" envDefault:"10000"`
 }
 
@@ -114,13 +109,12 @@ type Client struct {
 	RandomUserURL  string        `env:"RANDOMUSER_SERVICE_URL"      envDefault:"https://randomuser.me"`
 }
 
-// Load reads .env (if any) then the environment. Real env vars win over .env.
 func Load(dotenvFiles ...string) (*Config, error) {
 	if len(dotenvFiles) == 0 {
 		dotenvFiles = []string{".env"}
 	}
 	for _, f := range dotenvFiles {
-		_ = godotenv.Load(f) // missing file is fine
+		_ = godotenv.Load(f)
 	}
 	var cfg Config
 	if err := env.Parse(&cfg); err != nil {
@@ -128,5 +122,3 @@ func Load(dotenvFiles ...string) (*Config, error) {
 	}
 	return &cfg, nil
 }
-
-func (c *Config) IsProd() bool { return c.App.Env == "prod" }

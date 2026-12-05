@@ -1,8 +1,3 @@
-// Package inbox implements the idempotent-consumer (inbox) pattern.
-//
-// The Kafka handler only persists the message (deduplicated by its key through a UNIQUE
-// constraint) and commits the offset; business processing happens asynchronously and is
-// retried by a sweeper, so a slow or failing handler never blocks the partition.
 package inbox
 
 import (
@@ -24,7 +19,6 @@ import (
 	"github.com/ntdat104/go-template/pkg/requestctx"
 )
 
-// Processor handles one event type. It must be idempotent (it can run more than once).
 type Processor func(ctx context.Context, ev db.InboxEvent) error
 
 type Service struct {
@@ -39,10 +33,8 @@ func NewService(store *repository.Store, runner *async.Runner, relay config.Rela
 	return &Service{store: store, runner: runner, relay: relay, log: log, processors: map[domain.EventType]Processor{}}
 }
 
-// Register binds a processor to an event type. Call before starting the consumer.
 func (s *Service) Register(t domain.EventType, p Processor) { s.processors[t] = p }
 
-// HandleRecord is the kafka.Handler: store the message once, then process it in background.
 func (s *Service) HandleRecord(ctx context.Context, r *kgo.Record) error {
 	requestID := kafka.Header(r, outbox.HeaderRequestID)
 	if requestID == "" {
@@ -91,7 +83,6 @@ func (s *Service) processNow(ctx context.Context, code string) {
 	s.process(ctx, ev)
 }
 
-// RunSweeper retries events stuck in PENDING/PROCESSING/FAILED until ctx is cancelled.
 func (s *Service) RunSweeper(ctx context.Context) {
 	async.Every(ctx, s.relay.Interval, func(ctx context.Context) {
 		events, err := s.store.ClaimInboxBatch(ctx, db.ClaimInboxBatchParams{

@@ -1,18 +1,15 @@
-// Package apperr defines business error codes and the application error type.
-//
-// A code has 7 digits: the first 3 are the HTTP status, the last 4 are a sequence (e.g. 4000012).
-// Messages for each code live in internal/i18n/locales/*.json.
 package apperr
 
-import "net/http"
+import (
+	"net/http"
+	"strconv"
+)
 
 type Code int
 
 const (
-	// 200 - OK
 	Success Code = 2000000
 
-	// 400 - BAD_REQUEST
 	InvalidPathVariable              Code = 4000001
 	MissingRequestParam              Code = 4000002
 	IsMaleRequired                   Code = 4000003
@@ -55,21 +52,30 @@ const (
 	WorkflowNotActive                Code = 4000041
 	InputValidationFailed            Code = 4000042
 	ImageUploadFailed                Code = 4000043
+	ProductCodeInvalid               Code = 4000044
+	ProductNameInvalid               Code = 4000045
+	ProductPriceInvalid              Code = 4000046
+	ProductStockInvalid              Code = 4000047
+	PurchaseQuantityInvalid          Code = 4000048
+	ProductVersionRequired           Code = 4000049
+	ProductOutOfStock                Code = 4000050
+	InputDataRequired                Code = 4000051
 
-	// 401 / 403 / 404 / 405 / 409
-	Unauthorized          Code = 4010001
-	Forbidden             Code = 4030001
-	NotFound              Code = 4040001
-	LimitConfigNotFound   Code = 4040002
-	TransactionNotFound   Code = 4040003
-	WorkflowNotFound      Code = 4040004
-	SessionNotFound       Code = 4040005
-	MethodNotAllowed      Code = 4050001
-	ResourceLocked        Code = 4090001
-	SessionStepInProgress Code = 4090002
-	TooManyRequests       Code = 4290001
+	Unauthorized           Code = 4010001
+	Forbidden              Code = 4030001
+	NotFound               Code = 4040001
+	LimitConfigNotFound    Code = 4040002
+	TransactionNotFound    Code = 4040003
+	WorkflowNotFound       Code = 4040004
+	SessionNotFound        Code = 4040005
+	ProductNotFound        Code = 4040006
+	MethodNotAllowed       Code = 4050001
+	ResourceLocked         Code = 4090001
+	SessionStepInProgress  Code = 4090002
+	ConcurrentModification Code = 4090003
+	ProductAlreadyExists   Code = 4090004
+	TooManyRequests        Code = 4290001
 
-	// 5xx
 	InternalServerError                Code = 5000001
 	WorkflowDefinitionSerializeFailed  Code = 5000002
 	WorkflowDefinitionDeserializeFaile Code = 5000003
@@ -82,11 +88,95 @@ const (
 	HTTPConnectionError                Code = 5030001
 )
 
-// HTTPStatus derives the HTTP status from the first 3 digits of the code.
 func (c Code) HTTPStatus() int {
 	status := int(c) / 10000
 	if http.StatusText(status) == "" {
 		return http.StatusBadRequest
 	}
 	return status
+}
+
+var names = map[Code]string{
+	Success:                            "SUCCESS",
+	InvalidPathVariable:                "INVALID_PATH_VARIABLE",
+	MissingRequestParam:                "MISSING_REQUEST_PARAM",
+	IsMaleRequired:                     "IS_MALE_REQUIRED",
+	EmailRequired:                      "EMAIL_REQUIRED",
+	InvalidEmailFormat:                 "INVALID_EMAIL_FORMAT",
+	PhoneNumberRequired:                "PHONE_NUMBER_REQUIRED",
+	InvalidPhoneNumberFormat:           "INVALID_PHONE_NUMBER_FORMAT",
+	ImageURLTooLong:                    "IMAGE_URL_TOO_LONG",
+	IDRequired:                         "ID_REQUIRED",
+	InvalidParameters:                  "INVALID_PARAMETERS",
+	WorkflowTenantCodeRequired:         "WORKFLOW_TENANT_CODE_REQUIRED",
+	WorkflowNameRequired:               "WORKFLOW_NAME_REQUIRED",
+	WorkflowNameTooLong:                "WORKFLOW_NAME_TOO_LONG",
+	WorkflowVersionRequired:            "WORKFLOW_VERSION_REQUIRED",
+	WorkflowVersionInvalid:             "WORKFLOW_VERSION_INVALID",
+	WorkflowStatusInvalid:              "WORKFLOW_STATUS_INVALID",
+	WorkflowDefinitionRequired:         "WORKFLOW_DEFINITION_REQUIRED",
+	WorkflowAlreadyExists:              "WORKFLOW_ALREADY_EXISTS",
+	WorkflowDefinitionInvalid:          "WORKFLOW_DEFINITION_INVALID",
+	WorkflowStartNodeRequired:          "WORKFLOW_START_NODE_REQUIRED",
+	WorkflowNodesRequired:              "WORKFLOW_NODES_REQUIRED",
+	WorkflowEdgesRequired:              "WORKFLOW_EDGES_REQUIRED",
+	WorkflowNodeIDRequired:             "WORKFLOW_NODE_ID_REQUIRED",
+	WorkflowNodeTypeRequired:           "WORKFLOW_NODE_TYPE_REQUIRED",
+	WorkflowEdgeFromRequired:           "WORKFLOW_EDGE_FROM_REQUIRED",
+	WorkflowEdgeToRequired:             "WORKFLOW_EDGE_TO_REQUIRED",
+	SessionNotInProgress:               "SESSION_NOT_IN_PROGRESS",
+	SessionNodeNotActive:               "SESSION_NODE_NOT_ACTIVE",
+	StatusRequired:                     "STATUS_REQUIRED",
+	StatusInvalid:                      "STATUS_INVALID",
+	SessionInvalidChannel:              "SESSION_INVALID_CHANNEL",
+	WorkflowCannotEditDeprecated:       "WORKFLOW_CANNOT_EDIT_DEPRECATED",
+	WorkflowCannotChangeStatusDeprec:   "WORKFLOW_CANNOT_CHANGE_STATUS_DEPRECATED",
+	WorkflowInvalidStatusTransition:    "WORKFLOW_INVALID_STATUS_TRANSITION",
+	FileRequired:                       "FILE_REQUIRED",
+	FileTooLarge:                       "FILE_TOO_LARGE",
+	FileNotAnImage:                     "FILE_NOT_AN_IMAGE",
+	FileNumberTooMuch:                  "FILE_NUMBER_TOO_MUCH",
+	SessionNodeIDRequired:              "SESSION_NODE_ID_REQUIRED",
+	WorkflowNotActive:                  "WORKFLOW_NOT_ACTIVE",
+	InputValidationFailed:              "INPUT_VALIDATION_FAILED",
+	ImageUploadFailed:                  "IMAGE_UPLOAD_FAILED",
+	ProductCodeInvalid:                 "PRODUCT_CODE_INVALID",
+	ProductNameInvalid:                 "PRODUCT_NAME_INVALID",
+	ProductPriceInvalid:                "PRODUCT_PRICE_INVALID",
+	ProductStockInvalid:                "PRODUCT_STOCK_INVALID",
+	PurchaseQuantityInvalid:            "PURCHASE_QUANTITY_INVALID",
+	ProductVersionRequired:             "PRODUCT_VERSION_REQUIRED",
+	ProductOutOfStock:                  "PRODUCT_OUT_OF_STOCK",
+	InputDataRequired:                  "INPUT_DATA_REQUIRED",
+	Unauthorized:                       "UNAUTHORIZED",
+	Forbidden:                          "FORBIDDEN",
+	NotFound:                           "NOT_FOUND",
+	LimitConfigNotFound:                "LIMIT_CONFIG_NOT_FOUND",
+	TransactionNotFound:                "TRANSACTION_NOT_FOUND",
+	WorkflowNotFound:                   "WORKFLOW_NOT_FOUND",
+	SessionNotFound:                    "SESSION_NOT_FOUND",
+	ProductNotFound:                    "PRODUCT_NOT_FOUND",
+	MethodNotAllowed:                   "METHOD_NOT_ALLOWED",
+	ResourceLocked:                     "RESOURCE_LOCKED",
+	SessionStepInProgress:              "SESSION_STEP_IN_PROGRESS",
+	ConcurrentModification:             "CONCURRENT_MODIFICATION",
+	ProductAlreadyExists:               "PRODUCT_ALREADY_EXISTS",
+	TooManyRequests:                    "TOO_MANY_REQUESTS",
+	InternalServerError:                "INTERNAL_SERVER_ERROR",
+	WorkflowDefinitionSerializeFailed:  "WORKFLOW_DEFINITION_SERIALIZE_FAILED",
+	WorkflowDefinitionDeserializeFaile: "WORKFLOW_DEFINITION_DESERIALIZE_FAILED",
+	WorkflowParallelJoinConfigInvalid:  "WORKFLOW_PARALLEL_JOIN_CONFIG_INVALID",
+	WorkflowNoMatchingEdge:             "WORKFLOW_NO_MATCHING_EDGE",
+	WorkflowNoViableFallback:           "WORKFLOW_NO_VIABLE_FALLBACK",
+	RequestAttrTypeMismatch:            "REQUEST_ATTR_TYPE_MISMATCH",
+	ObjectStorageUploadFailed:          "OBJECT_STORAGE_UPLOAD_FAILED",
+	ExternalServiceError:               "EXTERNAL_SERVICE_ERROR",
+	HTTPConnectionError:                "HTTP_CONNECTION_ERROR",
+}
+
+func (c Code) Name() string {
+	if n, ok := names[c]; ok {
+		return n
+	}
+	return strconv.Itoa(int(c))
 }

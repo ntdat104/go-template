@@ -1,7 +1,3 @@
-// Command migrate manages database migrations (embedded in the binary).
-//
-//	go run ./cmd/migrate up|down|redo|reset|status|version
-//	go run ./cmd/migrate create <name>   # creates db/migrations/<seq>_<name>.sql
 package main
 
 import (

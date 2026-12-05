@@ -1,5 +1,3 @@
-// Package service contains the use cases. Services depend on repository/messaging,
-// never on the HTTP layer.
 package service
 
 import (
@@ -11,7 +9,6 @@ import (
 	"github.com/ntdat104/go-template/internal/repository"
 	"github.com/ntdat104/go-template/internal/repository/db"
 	"github.com/ntdat104/go-template/pkg/idgen"
-	"github.com/ntdat104/go-template/pkg/requestctx"
 )
 
 type SystemConfigService struct {
@@ -32,7 +29,6 @@ type CreateSystemConfigInput struct {
 	Value *string
 }
 
-// Create persists a configuration and its SYSTEM_CONFIGURATION_CREATED event atomically.
 func (s *SystemConfigService) Create(ctx context.Context, in CreateSystemConfigInput) (db.SystemConfiguration, error) {
 	var created db.SystemConfiguration
 	err := s.store.InTx(ctx, func(ctx context.Context, tx *repository.Tx) error {
@@ -41,7 +37,7 @@ func (s *SystemConfigService) Create(ctx context.Context, in CreateSystemConfigI
 			Code:  idgen.New(),
 			Name:  in.Name,
 			Value: in.Value,
-			Actor: requestctx.Actor(ctx, domain.SystemActor),
+			Actor: domain.SystemActor,
 		})
 		if err != nil {
 			return fmt.Errorf("create system configuration: %w", err)

@@ -1,10 +1,3 @@
-// Package bind decodes and validates request input (body, query, path).
-//
-// Validation uses go-playground/validator. Each constraint can be mapped to a business
-// error code with the `errcode` struct tag, mirroring `@NotBlank(message = "4000012")`:
-//
-//	Name string `json:"name" validate:"required,max=255" errcode:"required=4000012,max=4000013"`
-//	Kind Kind   `json:"kind" validate:"required,enum"     errcode:"4000029"` // one code for all tags
 package bind
 
 import (
@@ -13,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,11 +18,11 @@ import (
 )
 
 var (
-	validate = newValidator()
-	tagCache sync.Map // reflect.Type+namespace -> map[string]apperr.Code
+	validate           = newValidator()
+	tagCache           sync.Map
+	nonNegativeDecimal = regexp.MustCompile(`^\d{1,17}(\.\d+)?$`)
 )
 
-// Enum is implemented by enum-like types checked by the `enum` tag.
 type Enum interface{ IsValid() bool }
 
 func newValidator() *validator.Validate {
@@ -49,10 +43,12 @@ func newValidator() *validator.Validate {
 		}
 		return false
 	})
+	_ = v.RegisterValidation("decimal_gte0", func(fl validator.FieldLevel) bool {
+		return nonNegativeDecimal.MatchString(fl.Field().String())
+	})
 	return v
 }
 
-// JSON decodes the body into dst then validates it.
 func JSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(dst); err != nil {
@@ -64,7 +60,6 @@ func JSON(r *http.Request, dst any) error {
 	return Struct(dst)
 }
 
-// Struct validates dst and converts failures into *apperr.ValidationError.
 func Struct(dst any) error {
 	err := validate.Struct(dst)
 	if err == nil {
@@ -104,7 +99,6 @@ func codeFor(root reflect.Type, fe validator.FieldError) apperr.Code {
 	return apperr.InvalidParameters
 }
 
-// fieldCodes parses the errcode tag of the field addressed by a struct namespace ("Req.A.B[0].C").
 func fieldCodes(root reflect.Type, ns string) map[string]apperr.Code {
 	key := root.String() + "|" + ns
 	if v, ok := tagCache.Load(key); ok {
@@ -155,7 +149,6 @@ func deref(t reflect.Type) reflect.Type {
 	return t
 }
 
-// QueryRequired returns a mandatory query parameter (≈ @RequestParam(required = true)).
 func QueryRequired(r *http.Request, name string) (string, error) {
 	v := r.URL.Query().Get(name)
 	if v == "" {
@@ -164,7 +157,6 @@ func QueryRequired(r *http.Request, name string) (string, error) {
 	return v, nil
 }
 
-// QueryInt returns an int query parameter or def when absent.
 func QueryInt(r *http.Request, name string, def int) (int, error) {
 	v := r.URL.Query().Get(name)
 	if v == "" {
@@ -177,7 +169,6 @@ func QueryInt(r *http.Request, name string, def int) (int, error) {
 	return n, nil
 }
 
-// QueryString returns a query parameter or def when absent.
 func QueryString(r *http.Request, name, def string) string {
 	if v := r.URL.Query().Get(name); v != "" {
 		return v
@@ -185,7 +176,6 @@ func QueryString(r *http.Request, name, def string) string {
 	return def
 }
 
-// PathInt64 parses a chi URL parameter as int64.
 func PathInt64(r *http.Request, name string) (int64, error) {
 	n, err := strconv.ParseInt(chi.URLParam(r, name), 10, 64)
 	if err != nil {

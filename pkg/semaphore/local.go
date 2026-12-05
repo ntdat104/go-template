@@ -8,7 +8,6 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
-// Local is an in-process, FIFO-fair semaphore (≈ java.util.concurrent.Semaphore(permits, true)).
 type Local struct {
 	sem *semaphore.Weighted
 }

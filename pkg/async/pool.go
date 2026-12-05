@@ -7,10 +7,8 @@ import (
 	"sync"
 )
 
-// ErrQueueFull is returned when the pool queue is full (the task is rejected).
 var ErrQueueFull = errors.New("async pool: queue is full")
 
-// ErrPoolClosed is returned when submitting to a closed pool.
 var ErrPoolClosed = errors.New("async pool: closed")
 
 type task struct {
@@ -19,7 +17,6 @@ type task struct {
 	fn   func(ctx context.Context)
 }
 
-// Pool is a fixed set of workers consuming a bounded queue.
 type Pool struct {
 	queue  chan task
 	wg     sync.WaitGroup
@@ -50,7 +47,6 @@ func (p *Pool) worker() {
 	}
 }
 
-// Submit enqueues fn without blocking. It returns ErrQueueFull when the queue is saturated.
 func (p *Pool) Submit(ctx context.Context, name string, fn func(ctx context.Context)) error {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -65,7 +61,6 @@ func (p *Pool) Submit(ctx context.Context, name string, fn func(ctx context.Cont
 	}
 }
 
-// Shutdown stops accepting tasks, drains the queue and waits for workers until ctx is done.
 func (p *Pool) Shutdown(ctx context.Context) error {
 	p.mu.Lock()
 	if !p.closed {

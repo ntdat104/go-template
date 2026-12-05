@@ -1,13 +1,11 @@
-// Package timeutil formats timestamps for API responses.
 package timeutil
 
 import (
 	"fmt"
 	"time"
-	_ "time/tzdata" // embed the tz database so distroless/scratch images can load zones
+	_ "time/tzdata"
 )
 
-// Layout matches Java's "yyyy-MM-dd HH:mm:ss.SSS".
 const Layout = "2006-01-02 15:04:05.000"
 
 var zone = mustZone("Asia/Ho_Chi_Minh")
@@ -20,7 +18,6 @@ func mustZone(name string) *time.Location {
 	return loc
 }
 
-// SetZone overrides the display time zone (call once at startup).
 func SetZone(name string) error {
 	loc, err := time.LoadLocation(name)
 	if err != nil {
@@ -34,7 +31,6 @@ func Zone() *time.Location { return zone }
 
 func Format(t time.Time) string { return t.In(zone).Format(Layout) }
 
-// TimeAgo renders a humanized relative time ("5 minutes ago" / "5 phút trước").
 func TimeAgo(t, now time.Time, lang string) string {
 	vi := lang == "vi"
 	pick := func(viText, enText string) string {

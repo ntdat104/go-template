@@ -1,8 +1,3 @@
-// Package logger builds the structured slog logger.
-//
-// Every record logged with a context (InfoContext, ErrorContext...) gets the request id
-// automatically, like the MDC "%X{X-Request-ID}" pattern in logback.
-// slog's JSON handler escapes \r \n, so log forging (CRLFLogConverter) is not possible.
 package logger
 
 import (

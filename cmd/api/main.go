@@ -1,4 +1,3 @@
-// Command api runs the HTTP API, the Kafka consumer and the outbox/inbox workers.
 package main
 
 import (
@@ -13,7 +12,6 @@ import (
 	"github.com/ntdat104/go-template/internal/platform/logger"
 )
 
-// version is set at build time: -ldflags "-X main.version=...".
 var version = "dev"
 
 func main() {

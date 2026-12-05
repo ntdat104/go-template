@@ -16,7 +16,10 @@ type Querier interface {
 	ClaimOutboxBatch(ctx context.Context, arg ClaimOutboxBatchParams) ([]OutboxEvent, error)
 	// Chiếm 1 event PENDING để gửi ngay sau commit. Không trả về dòng nào nếu relay đã lấy trước.
 	ClaimOutboxEvent(ctx context.Context, code string) (OutboxEvent, error)
+	CreateProduct(ctx context.Context, arg CreateProductParams) (Product, error)
 	CreateSystemConfiguration(ctx context.Context, arg CreateSystemConfigurationParams) (SystemConfiguration, error)
+	ExistsProductByCode(ctx context.Context, code string) (bool, error)
+	GetProductByCode(ctx context.Context, code string) (Product, error)
 	// Idempotent: trùng key thì không insert và không trả về dòng nào (pgx.ErrNoRows).
 	InsertInboxEvent(ctx context.Context, arg InsertInboxEventParams) (InboxEvent, error)
 	InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventParams) (OutboxEvent, error)
@@ -25,6 +28,8 @@ type Querier interface {
 	MarkInboxSucceeded(ctx context.Context, code string) error
 	MarkOutboxFailed(ctx context.Context, arg MarkOutboxFailedParams) error
 	MarkOutboxPublished(ctx context.Context, code string) error
+	UpdateProductDetails(ctx context.Context, arg UpdateProductDetailsParams) (Product, error)
+	UpdateProductStock(ctx context.Context, arg UpdateProductStockParams) (Product, error)
 }
 
 var _ Querier = (*Queries)(nil)

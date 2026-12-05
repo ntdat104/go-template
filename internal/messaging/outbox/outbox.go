@@ -1,11 +1,3 @@
-// Package outbox implements the transactional outbox pattern.
-//
-//  1. Enqueue inserts the event in the SAME transaction as the business change.
-//  2. After commit, the event is published right away in the background (low latency).
-//  3. A relay periodically re-publishes events left behind (crash, Kafka down, ...),
-//     using FOR UPDATE SKIP LOCKED so many instances can run it safely.
-//
-// Delivery is at-least-once: consumers must be idempotent (see package inbox).
 package outbox
 
 import (
@@ -25,7 +17,6 @@ import (
 	"github.com/ntdat104/go-template/pkg/requestctx"
 )
 
-// Kafka header names shared with the inbox consumer.
 const (
 	HeaderRequestID     = "requestId"
 	HeaderEventType     = "eventType"
@@ -33,13 +24,12 @@ const (
 	HeaderAggregateType = "aggregateType"
 )
 
-// Event is what business code hands to the outbox.
 type Event struct {
 	AggregateCode string
 	AggregateType string
 	Topic         string
 	Type          domain.EventType
-	Payload       any // marshalled to JSON; json.RawMessage / []byte are stored as-is
+	Payload       any
 }
 
 type Service struct {
@@ -57,7 +47,6 @@ func NewService(store *repository.Store, producer *kgo.Client, runner *async.Run
 	return &Service{store: store, producer: producer, runner: runner, kafka: kafkaCfg, relay: relayCfg, log: log}
 }
 
-// Enqueue stores the event inside tx and schedules its publication after commit.
 func (s *Service) Enqueue(ctx context.Context, tx *repository.Tx, e Event) (db.OutboxEvent, error) {
 	payload, err := toJSON(e.Payload)
 	if err != nil {
@@ -75,7 +64,7 @@ func (s *Service) Enqueue(ctx context.Context, tx *repository.Tx, e Event) (db.O
 		Topic:         e.Topic,
 		EventType:     e.Type,
 		Payload:       payload,
-		Actor:         requestctx.Actor(ctx, domain.SystemActor),
+		Actor:         domain.SystemActor,
 	})
 	if err != nil {
 		return db.OutboxEvent{}, fmt.Errorf("outbox: insert: %w", err)
@@ -89,7 +78,7 @@ func (s *Service) Enqueue(ctx context.Context, tx *repository.Tx, e Event) (db.O
 func (s *Service) publishNow(ctx context.Context, code string) {
 	ev, err := s.store.ClaimOutboxEvent(ctx, code)
 	if repository.IsNoRows(err) {
-		return // already taken by the relay
+		return
 	}
 	if err != nil {
 		s.log.ErrorContext(ctx, "outbox: claim failed", "code", code, "error", err)
@@ -98,7 +87,6 @@ func (s *Service) publishNow(ctx context.Context, code string) {
 	s.publish(ctx, ev)
 }
 
-// RunRelay re-publishes stale events until ctx is cancelled.
 func (s *Service) RunRelay(ctx context.Context) {
 	async.Every(ctx, s.relay.Interval, func(ctx context.Context) {
 		events, err := s.store.ClaimOutboxBatch(ctx, db.ClaimOutboxBatchParams{

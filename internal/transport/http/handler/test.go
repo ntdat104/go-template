@@ -1,5 +1,3 @@
-// Package handler holds the HTTP handlers. Handlers only parse input, call a service and
-// render the result; they contain no business logic.
 package handler
 
 import (
@@ -18,7 +16,6 @@ import (
 	"github.com/ntdat104/go-template/pkg/async"
 )
 
-// Test groups the sample endpoints of the template (request parsing, errors, async).
 type Test struct {
 	rw     *response.Writer
 	runner *async.Runner
@@ -72,12 +69,11 @@ func (h *Test) businessError(_ http.ResponseWriter, r *http.Request) error {
 	return apperr.New(apperr.EmailRequired)
 }
 
-// TestRequest shows how validation tags map to business error codes.
 type TestRequest struct {
 	TenantCode string                `json:"tenantCode" validate:"required"       errcode:"4000011"`
 	Name       string                `json:"name"       validate:"required,max=255" errcode:"required=4000012,max=4000013"`
 	Channel    domain.SessionChannel `json:"channel"    validate:"required,enum"  errcode:"required=4000029,enum=4000031"`
-	InputData  map[string]any        `json:"inputData"  validate:"required,min=1" errcode:"4000031"`
+	InputData  map[string]any        `json:"inputData"  validate:"required,min=1" errcode:"4000051"`
 }
 
 func (h *Test) validateBody(w http.ResponseWriter, r *http.Request) error {
@@ -90,12 +86,11 @@ func (h *Test) validateBody(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Test) thread(w http.ResponseWriter, r *http.Request) error {
-	h.rw.OK(w, r, fmt.Sprintf("Goroutines: %d | GOMAXPROCS: %d | NumCPU: %d",
+	h.rw.OK(w, r, fmt.Sprintf("Thread info: goroutine | Goroutines: %d | GOMAXPROCS: %d | NumCPU: %d",
 		runtime.NumGoroutine(), runtime.GOMAXPROCS(0), runtime.NumCPU()))
 	return nil
 }
 
-// asyncGoroutine ≈ @Async on the virtual-thread executor: one cheap goroutine per task.
 func (h *Test) asyncGoroutine(w http.ResponseWriter, r *http.Request) error {
 	h.runner.Go(r.Context(), "demo.io-task", func(ctx context.Context) {
 		h.log.InfoContext(ctx, "running io-bound task on a goroutine")
@@ -104,7 +99,6 @@ func (h *Test) asyncGoroutine(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// asyncPool ≈ @Async("platformThreadExecutor"): bounded workers for CPU-bound work.
 func (h *Test) asyncPool(w http.ResponseWriter, r *http.Request) error {
 	err := h.pool.Submit(r.Context(), "demo.cpu-task", func(ctx context.Context) {
 		h.log.InfoContext(ctx, "running cpu-bound task on the worker pool")

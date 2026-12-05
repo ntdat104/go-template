@@ -1,7 +1,3 @@
-// Package i18n resolves localized messages for error codes.
-//
-// Catalogs are embedded JSON files (locales/<lang>.json) mapping code -> message.
-// Messages use SLF4J-style "{}" placeholders, filled in order by the given args.
 package i18n
 
 import (
@@ -22,7 +18,6 @@ import (
 //go:embed locales/*.json
 var localesFS embed.FS
 
-// Default is used when the request has no (supported) Accept-Language.
 var Default = language.English
 
 var (
@@ -48,7 +43,6 @@ func mustLoad() map[string]map[string]string {
 	return out
 }
 
-// Match picks the best supported language from an Accept-Language header value.
 func Match(acceptLanguage string) language.Tag {
 	if acceptLanguage == "" {
 		return Default
@@ -64,8 +58,6 @@ func Match(acceptLanguage string) language.Tag {
 	return supported[idx]
 }
 
-// Message renders the message of code in the language stored in ctx.
-// Falls back to the default language, then to the numeric code itself.
 func Message(ctx context.Context, code apperr.Code, args ...any) string {
 	return MessageIn(requestctx.Language(ctx, Default), code, args...)
 }
@@ -83,7 +75,6 @@ func MessageIn(tag language.Tag, code apperr.Code, args ...any) string {
 	return format(msg, args)
 }
 
-// format replaces each "{}" with the next arg, like SLF4J's MessageFormatter.
 func format(pattern string, args []any) string {
 	if len(args) == 0 || !strings.Contains(pattern, "{}") {
 		return pattern

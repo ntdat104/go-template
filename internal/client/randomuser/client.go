@@ -1,4 +1,3 @@
-// Package randomuser is a typed client for https://randomuser.me (the Feign client equivalent).
 package randomuser
 
 import (
@@ -25,7 +24,6 @@ func New(httpClient *http.Client, baseURL string) (*Client, error) {
 	return &Client{http: httpClient, baseURL: u}, nil
 }
 
-// Generate calls GET /api and returns the raw JSON document.
 func (c *Client) Generate(ctx context.Context) (map[string]any, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL.JoinPath("/api").String(), nil)
 	if err != nil {

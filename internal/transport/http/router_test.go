@@ -32,10 +32,12 @@ func newServer(t *testing.T) *httptest.Server {
 	t.Cleanup(func() { _ = pool.Shutdown(t.Context()) })
 	h := httptransport.NewRouter(httptransport.RouterConfig{RequestTimeout: time.Second, MaxBodyBytes: 1 << 10}, rw,
 		handler.NewTest(rw, runner, pool, log),
+		handler.NewLock(rw, nil),
+		handler.NewCache(rw, nil),
 		routes(func(r chi.Router) {
 			r.Get("/panic", func(http.ResponseWriter, *http.Request) { panic("boom") })
 			r.Get("/internal", rw.Handle(func(http.ResponseWriter, *http.Request) error {
-				return io.ErrUnexpectedEOF // must not leak to the client
+				return io.ErrUnexpectedEOF
 			}))
 		}),
 	)
@@ -102,5 +104,70 @@ func TestValidationViolations(t *testing.T) {
 	v := body.Meta.Errors[0]
 	if v.Field != "channel" || v.Code != apperr.SessionInvalidChannel || v.Message != "Invalid channel FAX" {
 		t.Fatalf("got %+v", v)
+	}
+}
+
+func TestNestedValidationFields(t *testing.T) {
+	srv := newServer(t)
+	cases := []struct {
+		name, method, path, body string
+		want                     map[string]apperr.Code
+	}{
+		{
+			"create product", "POST", "/api/v1/lock/products", `{"code":"","price":-1}`,
+			map[string]apperr.Code{"code": 4000044, "name": 4000045, "price": 4000046, "stock": 4000047},
+		},
+		{
+			"update product", "PUT", "/api/v1/lock/products/SKU", `{"name":"n","price":-5}`,
+			map[string]apperr.Code{"price": 4000046, "version": 4000049},
+		},
+		{
+			"purchase", "POST", "/api/v1/lock/products/SKU/optimistic/purchase", `{"quantity":0}`,
+			map[string]apperr.Code{"quantity": 4000048},
+		},
+		{
+			"order nested item", "POST", "/api/v1/lock/orders", `{"customerId":"CUS-001","item":{"quantity":0}}`,
+			map[string]apperr.Code{"item.productCode": 4000044, "item.quantity": 4000048},
+		},
+		{
+			"order missing item", "POST", "/api/v1/lock/orders", `{}`,
+			map[string]apperr.Code{"customerId": 4000009, "item": 4000010},
+		},
+		{
+			"profile missing user", "GET", "/api/v1/redis/profiles?language=vi", "",
+			map[string]apperr.Code{"user": 4000009},
+		},
+		{
+			"profile update", "PUT", "/api/v1/redis/profiles", `{"user":{}}`,
+			map[string]apperr.Code{"user.id": 4000009, "displayName": 4000010},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			status, body, _ := do(t, srv, c.method, c.path, "en", c.body)
+			if status != 400 || body.Meta.Code != apperr.InvalidParameters {
+				t.Fatalf("got %d %d", status, body.Meta.Code)
+			}
+			got := map[string]apperr.Code{}
+			for _, v := range body.Meta.Errors {
+				got[v.Field] = v.Code
+			}
+			if len(got) != len(c.want) {
+				t.Fatalf("errors = %v, want %v", got, c.want)
+			}
+			for f, code := range c.want {
+				if got[f] != code {
+					t.Fatalf("errors = %v, want %v", got, c.want)
+				}
+			}
+		})
+	}
+}
+
+func TestBurstRejectsUnknownStrategy(t *testing.T) {
+	srv := newServer(t)
+	status, body, _ := do(t, srv, "POST", "/api/v1/lock/products/SKU/burst?strategy=PESSIMISTIC", "en", "")
+	if status != 400 || body.Meta.Code != apperr.InvalidPathVariable {
+		t.Fatalf("got %d %d", status, body.Meta.Code)
 	}
 }

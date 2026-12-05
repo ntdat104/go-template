@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="vi" class="h-full">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Template Test Console</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+              mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+            },
+          },
+        },
+      };
+    </script>
+    <style>
+      body { background: radial-gradient(1200px 600px at 10% -10%, rgba(99, 102, 241, 0.18), transparent 60%), radial-gradient(900px 500px at 110% 0%, rgba(16, 185, 129, 0.10), transparent 60%), #0b1020; }
+      .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+      .scroll-thin::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 9999px; }
+      .scroll-thin::-webkit-scrollbar-track { background: transparent; }
+      .json-key { color: #93c5fd; }
+      .json-string { color: #86efac; }
+      .json-number { color: #fcd34d; }
+      .json-bool { color: #f9a8d4; }
+      .json-null { color: #94a3b8; }
+      @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.6); } 100% { box-shadow: 0 0 0 10px rgba(99, 102, 241, 0); } }
+      .running-ring { animation: pulse-ring 1.2s infinite; }
+      .progress-stripes { background-image: linear-gradient(45deg, rgba(255,255,255,.15) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.15) 50%, rgba(255,255,255,.15) 75%, transparent 75%, transparent); background-size: 1rem 1rem; animation: stripes 1s linear infinite; }
+      @keyframes stripes { from { background-position: 1rem 0; } to { background-position: 0 0; } }
+    </style>
+  </head>
+  <body class="h-full text-slate-200 font-sans antialiased">
+    <div class="min-h-full flex flex-col">
+      <header class="sticky top-0 z-30 border-b border-white/5 bg-slate-950/70 backdrop-blur-xl">
+        <div class="mx-auto max-w-[1600px] px-4 sm:px-6 py-3 flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-3 mr-auto">
+            <div class="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-emerald-400 grid place-items-center shadow-lg shadow-indigo-500/20">
+              <svg viewBox="0 0 24 24" class="h-5 w-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.5 18.5A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.5L14 9V3" /><path d="M7 15h10" /></svg>
+            </div>
+            <div>
+              <h1 class="text-base font-semibold text-white leading-tight">Template Test Console</h1>
+              <p class="text-xs text-slate-400">Chạy toàn bộ luồng tính năng và theo dõi realtime</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="flex items-center gap-2 rounded-lg bg-white/5 ring-1 ring-white/10 px-2.5 py-1.5 text-xs">
+              <span class="text-slate-400">Base URL</span>
+              <input id="baseUrl" list="basePresets" class="w-56 bg-transparent font-mono text-slate-100 outline-none" spellcheck="false" />
+              <datalist id="basePresets"></datalist>
+            </label>
+            <label class="flex items-center gap-2 rounded-lg bg-white/5 ring-1 ring-white/10 px-2.5 py-1.5 text-xs">
+              <span class="text-slate-400">Ngôn ngữ</span>
+              <select id="lang" class="bg-transparent text-slate-100 outline-none">
+                <option value="vi" class="bg-slate-900">Tiếng Việt</option>
+                <option value="en" class="bg-slate-900">English</option>
+              </select>
+            </label>
+            <label class="flex items-center gap-2 rounded-lg bg-white/5 ring-1 ring-white/10 px-2.5 py-1.5 text-xs cursor-pointer select-none">
+              <input id="stopOnFail" type="checkbox" class="accent-indigo-500" />
+              <span class="text-slate-300">Dừng khi lỗi</span>
+            </label>
+            <button id="btnReset" class="rounded-lg px-3 py-1.5 text-sm font-medium text-slate-300 ring-1 ring-white/10 hover:bg-white/5 transition">Reset</button>
+            <button id="btnStop" class="rounded-lg px-3 py-1.5 text-sm font-medium text-rose-300 ring-1 ring-rose-400/30 hover:bg-rose-500/10 transition disabled:opacity-40 disabled:cursor-not-allowed" disabled>Dừng</button>
+            <button id="btnRunAll" class="rounded-lg px-4 py-1.5 text-sm font-semibold text-white bg-gradient-to-r from-indigo-500 to-violet-500 hover:from-indigo-400 hover:to-violet-400 shadow-lg shadow-indigo-500/25 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
+              <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14Z" /></svg>
+              Chạy toàn bộ
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="mx-auto w-full max-w-[1600px] px-4 sm:px-6 py-5 flex-1 flex flex-col gap-5">
+        <div id="corsWarning" class="hidden rounded-xl bg-amber-500/10 ring-1 ring-amber-400/30 px-4 py-3 text-sm text-amber-200"></div>
+
+        <section class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div class="rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-4">
+            <p class="text-xs uppercase tracking-wider text-slate-400">Tổng test</p>
+            <p id="statTotal" class="mt-1 text-2xl font-semibold text-white">0</p>
+          </div>
+          <div class="rounded-2xl bg-emerald-500/[0.06] ring-1 ring-emerald-400/20 p-4">
+            <p class="text-xs uppercase tracking-wider text-emerald-300/80">Đạt</p>
+            <p id="statPass" class="mt-1 text-2xl font-semibold text-emerald-300">0</p>
+          </div>
+          <div class="rounded-2xl bg-rose-500/[0.06] ring-1 ring-rose-400/20 p-4">
+            <p class="text-xs uppercase tracking-wider text-rose-300/80">Lỗi</p>
+            <p id="statFail" class="mt-1 text-2xl font-semibold text-rose-300">0</p>
+          </div>
+          <div class="rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-4">
+            <p class="text-xs uppercase tracking-wider text-slate-400">Còn lại</p>
+            <p id="statPending" class="mt-1 text-2xl font-semibold text-white">0</p>
+          </div>
+          <div class="rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-4">
+            <p class="text-xs uppercase tracking-wider text-slate-400">Thời gian</p>
+            <p id="statElapsed" class="mt-1 text-2xl font-semibold text-white tabular-nums">0.0s</p>
+          </div>
+          <div class="rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-4">
+            <p class="text-xs uppercase tracking-wider text-slate-400">Tỉ lệ đạt</p>
+            <p id="statRate" class="mt-1 text-2xl font-semibold text-white">–</p>
+          </div>
+        </section>
+
+        <section class="rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-4">
+          <div class="flex items-center justify-between gap-3 mb-2">
+            <p id="progressLabel" class="text-sm text-slate-300">Sẵn sàng</p>
+            <p id="progressPercent" class="text-sm font-mono text-slate-400">0%</p>
+          </div>
+          <div id="progressBar" class="h-2.5 w-full rounded-full bg-white/5 overflow-hidden flex"></div>
+        </section>
+
+        <section class="rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-4">
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="flex items-center gap-2 mr-2">
+              <span id="healthDot" class="h-2.5 w-2.5 rounded-full bg-slate-500"></span>
+              <span class="text-sm font-medium text-white">Health</span>
+              <span id="healthStatus" class="text-xs font-mono text-slate-400">đang kiểm tra...</span>
+            </div>
+            <div id="healthComponents" class="flex flex-wrap gap-2"></div>
+            <div class="ml-auto flex flex-wrap items-center gap-2 text-xs">
+              <span id="healthChecked" class="text-slate-500"></span>
+              <a id="linkKafkaUi" target="_blank" rel="noopener" class="rounded-md px-2 py-1 ring-1 ring-white/10 text-slate-300 hover:bg-white/5">Kafka UI ↗</a>
+              <a id="linkRedisInsight" target="_blank" rel="noopener" class="rounded-md px-2 py-1 ring-1 ring-white/10 text-slate-300 hover:bg-white/5">Redis Insight ↗</a>
+              <a id="linkHealth" target="_blank" rel="noopener" class="rounded-md px-2 py-1 ring-1 ring-white/10 text-slate-300 hover:bg-white/5">Actuator ↗</a>
+            </div>
+          </div>
+        </section>
+
+        <section class="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_380px] gap-5 items-start">
+          <aside class="lg:sticky lg:top-24 rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-3">
+            <p class="px-2 pb-2 text-xs uppercase tracking-wider text-slate-400">Nhóm tính năng</p>
+            <nav id="groupNav" class="flex flex-col gap-1"></nav>
+          </aside>
+
+          <div class="flex flex-col gap-4 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-2 rounded-lg bg-white/5 ring-1 ring-white/10 px-3 py-1.5 flex-1 min-w-[200px]">
+                <svg viewBox="0 0 24 24" class="h-4 w-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+                <input id="search" placeholder="Tìm theo tên, path, method..." class="w-full bg-transparent text-sm outline-none placeholder:text-slate-500" />
+              </div>
+              <div id="statusFilter" class="flex rounded-lg bg-white/5 ring-1 ring-white/10 p-0.5 text-xs"></div>
+              <button id="btnExpandFailed" class="rounded-lg px-3 py-1.5 text-xs text-slate-300 ring-1 ring-white/10 hover:bg-white/5">Mở các test lỗi</button>
+            </div>
+            <div id="testList" class="flex flex-col gap-5"></div>
+          </div>
+
+          <aside class="xl:sticky xl:top-24 rounded-2xl bg-slate-950/60 ring-1 ring-white/10 flex flex-col max-h-[calc(100vh-7rem)] min-h-[320px] lg:col-span-2 xl:col-span-1">
+            <div class="flex items-center justify-between px-4 py-3 border-b border-white/5">
+              <div class="flex items-center gap-2">
+                <span id="liveDot" class="h-2 w-2 rounded-full bg-slate-500"></span>
+                <span class="text-sm font-medium text-white">Live log</span>
+              </div>
+              <div class="flex items-center gap-2 text-xs">
+                <label class="flex items-center gap-1.5 text-slate-400 cursor-pointer select-none"><input id="logOnlyFail" type="checkbox" class="accent-rose-500" />Chỉ lỗi</label>
+                <button id="btnClearLog" class="rounded-md px-2 py-1 ring-1 ring-white/10 text-slate-300 hover:bg-white/5">Xoá</button>
+              </div>
+            </div>
+            <div id="log" class="scroll-thin overflow-y-auto flex-1 px-3 py-2 font-mono text-[11.5px] leading-relaxed"></div>
+          </aside>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      const GROUPS = [
+        { id: 'basic', name: 'Cơ bản & xử lý lỗi', desc: 'Actuator, BusinessException, path/param/body, i18n, 404, 405' },
+        { id: 'thread', name: 'Thread & @Async', desc: 'Virtual thread, async virtual/platform' },
+        { id: 'feign', name: 'Feign client', desc: 'Gọi randomuser.me qua OpenFeign' },
+        { id: 'outbox', name: 'System config & Outbox', desc: 'Ghi config + outbox event, Kafka → Inbox' },
+        { id: 'cacheUser', name: 'Version cache · user', desc: '@VersionCache theo #userId, @BumpVersion' },
+        { id: 'cacheProfile', name: 'Version cache · object lồng', desc: 'Key #query.user.id, extraKeys' },
+        { id: 'cacheGlobal', name: 'Version cache · GLOBAL', desc: 'Một version cho toàn bộ settings' },
+        { id: 'semLocal', name: 'Semaphore JVM', desc: 'SemaphoreTemplate 3 permit' },
+        { id: 'semDist', name: 'Semaphore Redis', desc: 'Redisson RSemaphore dùng chung giữa các pod' },
+        { id: 'lock', name: 'Optimistic & Distributed lock', desc: '@Version + @Retryable, @DistributedLock' },
+      ];
+
+      const MISS_MIN_MS = 2500;
+      const HIT_MAX_MS = 1500;
+
+      const json = { 'Content-Type': 'application/json' };
+      const dataOf = (r) => r.body && r.body.data;
+      const fail = (cond, msg) => (cond ? null : msg);
+      const slow = (r) => fail(r.ms >= MISS_MIN_MS, `Kỳ vọng cache MISS (≥ ${MISS_MIN_MS}ms) nhưng chỉ mất ${r.ms}ms`);
+      const fast = (r) => fail(r.ms < HIT_MAX_MS, `Kỳ vọng cache HIT (< ${HIT_MAX_MS}ms) nhưng mất ${r.ms}ms`);
+      const hasErrors = (...fields) => (r) => {
+        const errs = (r.body && r.body.meta && r.body.meta.errors) || [];
+        const missing = fields.filter((f) => !errs.some((e) => e.field === f));
+        return fail(missing.length === 0, `Thiếu lỗi validate cho field: ${missing.join(', ')}`);
+      };
+      const burst = (acquired, fallback) => (r) => {
+        const d = dataOf(r) || {};
+        return fail(d.acquired === acquired && d.fallback === fallback, `Kỳ vọng acquired=${acquired}, fallback=${fallback} nhưng nhận acquired=${d.acquired}, fallback=${d.fallback}`);
+      };
+      const stockIs = (expected) => (r) => fail(dataOf(r) && dataOf(r).stock === expected, `Kỳ vọng stock=${expected} nhưng nhận ${dataOf(r) && dataOf(r).stock}`);
+      const consistent = (r) => {
+        const d = dataOf(r) || {};
+        return fail(d.consistent === true && d.succeeded === d.concurrency, `Kỳ vọng consistent=true và thành công ${d.concurrency}/${d.concurrency}, nhận consistent=${d.consistent}, succeeded=${d.succeeded}`);
+      };
+      const all = (...checks) => (r, ctx) => checks.map((c) => c(r, ctx)).find(Boolean) || null;
+
+      const TESTS = [
+        { group: 'basic', title: 'Actuator health', method: 'GET', path: 'actuator/health', expect: { status: 200 }, check: (r) => fail(r.body && r.body.status === 'UP', `Health = ${r.body && r.body.status}`) },
+        { group: 'basic', title: 'BusinessException → 400 Email is required', method: 'GET', path: 'api/v1/test', expect: { status: 400, code: 4000004 } },
+        { group: 'basic', title: 'Path variable hợp lệ', method: 'GET', path: 'api/v1/test/1', expect: { status: 200, code: 2000000 } },
+        { group: 'basic', title: 'Path variable sai kiểu', method: 'GET', path: 'api/v1/test/abc', expect: { status: 400, code: 4000001 } },
+        { group: 'basic', title: 'Request param hợp lệ', method: 'GET', path: 'api/v1/test/request-param?status=ACTIVE&page=0&size=20', expect: { status: 200, code: 2000000 } },
+        { group: 'basic', title: 'Thiếu request param status', method: 'GET', path: 'api/v1/test/request-param', expect: { status: 400, code: 4000002 } },
+        { group: 'basic', title: 'Validate body hợp lệ', method: 'POST', path: 'api/v2/test', headers: json, body: () => ({ tenantCode: 'TENANT-001', name: 'Test', channel: 'WEB', inputData: { key: 'value' } }), expect: { status: 200, code: 2000000 } },
+        { group: 'basic', title: 'Validate body sai → lỗi theo field', method: 'POST', path: 'api/v2/test', headers: json, body: () => ({ name: '', channel: 'FAX', inputData: {} }), expect: { status: 400, code: 4000010 }, check: hasErrors('tenantCode', 'name', 'channel', 'inputData') },
+        { group: 'basic', title: 'Endpoint không tồn tại → 404', method: 'GET', path: 'api/v1/not-found', expect: { status: 404, code: 4040001 } },
+        { group: 'basic', title: 'Sai HTTP method → 405', method: 'DELETE', path: 'api/v1/test', expect: { status: 405, code: 4050001 } },
+
+        { group: 'thread', title: 'Request chạy trên luồng nhẹ (virtual thread / goroutine / tokio task)', method: 'GET', path: 'api/v1/thread', expect: { status: 200, code: 2000000 }, check: (r) => fail(/Is Virtual: true|goroutine|tokio/i.test(String(dataOf(r))), `Không chạy trên luồng nhẹ: ${dataOf(r)}`) },
+        { group: 'thread', title: '@Async trên virtual thread', method: 'GET', path: 'api/v1/thread/virtual', expect: { status: 200, code: 2000000 } },
+        { group: 'thread', title: '@Async trên platform thread (CPU)', method: 'GET', path: 'api/v1/thread/platform', expect: { status: 200, code: 2000000 } },
+
+        { group: 'feign', title: 'Gọi randomuser.me qua OpenFeign', tag: 'external', method: 'GET', path: 'api/v1/randomuser/generate', expect: { status: 200, code: 2000000 }, check: (r) => fail(dataOf(r) && Array.isArray(dataOf(r).results), 'Không có results từ randomuser.me') },
+
+        { group: 'outbox', title: 'Tạo config + ghi outbox event cùng transaction', method: 'POST', path: 'api/v1/system/config', headers: json, body: () => ({}), expect: { status: 200, code: 2000000 }, after: (r, ctx) => { ctx.configCode = dataOf(r) && dataOf(r).code; } },
+        { group: 'outbox', title: 'Danh sách config chứa bản ghi vừa tạo', method: 'GET', path: 'api/v1/system/config', expect: { status: 200, code: 2000000 }, check: (r, ctx) => fail((dataOf(r) || []).some((c) => c.code === ctx.configCode), `Không thấy config ${ctx.configCode}`) },
+
+        { group: 'cacheUser', title: 'Lần đầu → MISS (~3s)', method: 'GET', path: (ctx) => `api/v1/redis/${ctx.uid}`, expect: { status: 200, code: 2000000 }, check: slow },
+        { group: 'cacheUser', title: 'Gọi lại → HIT', method: 'GET', path: (ctx) => `api/v1/redis/${ctx.uid}`, expect: { status: 200, code: 2000000 }, check: fast },
+        { group: 'cacheUser', title: '@BumpVersion theo #userId', method: 'DELETE', path: (ctx) => `api/v1/redis/${ctx.uid}`, expect: { status: 200, code: 2000000 } },
+        { group: 'cacheUser', title: 'Sau bump → MISS', method: 'GET', path: (ctx) => `api/v1/redis/${ctx.uid}`, expect: { status: 200, code: 2000000 }, check: slow },
+
+        { group: 'cacheProfile', title: 'Key #query.user.id → MISS', method: 'GET', path: (ctx) => `api/v1/redis/profiles?user.id=${ctx.uid}&language=vi&includeDetail=true`, expect: { status: 200, code: 2000000 }, check: slow, after: (r, ctx) => { ctx.profileLoadedAt = dataOf(r) && dataOf(r).loadedAt; } },
+        { group: 'cacheProfile', title: 'Cùng extraKeys → HIT, loadedAt giữ nguyên', method: 'GET', path: (ctx) => `api/v1/redis/profiles?user.id=${ctx.uid}&language=vi&includeDetail=true`, expect: { status: 200, code: 2000000 }, check: all(fast, (r, ctx) => fail(dataOf(r) && dataOf(r).loadedAt === ctx.profileLoadedAt, 'loadedAt thay đổi dù là cache hit')) },
+        { group: 'cacheProfile', title: '@BumpVersion theo #request.user.id', method: 'PUT', path: 'api/v1/redis/profiles', headers: json, body: (ctx) => ({ user: { id: ctx.uid }, displayName: 'Nguyễn Văn A' }), expect: { status: 200, code: 2000000 } },
+        { group: 'cacheProfile', title: 'Bump cũng xoá cache của GET /redis/{id} (chung version)', method: 'GET', path: (ctx) => `api/v1/redis/${ctx.uid}`, expect: { status: 200, code: 2000000 }, check: slow },
+        { group: 'cacheProfile', title: 'Thiếu object lồng user → 400', method: 'GET', path: 'api/v1/redis/profiles?language=vi', expect: { status: 400, code: 4000010 }, check: hasErrors('user') },
+
+        { group: 'cacheGlobal', title: 'Bump version GLOBAL để bắt đầu sạch', method: 'PUT', path: 'api/v1/redis/settings/maintenanceMode?value=false', expect: { status: 200, code: 2000000 } },
+        { group: 'cacheGlobal', title: 'Toàn bộ settings → MISS', method: 'GET', path: 'api/v1/redis/settings', expect: { status: 200, code: 2000000 }, check: slow, after: (r, ctx) => { ctx.settingsLoadedAt = dataOf(r) && dataOf(r).loadedAt; } },
+        { group: 'cacheGlobal', title: 'Toàn bộ settings → HIT', method: 'GET', path: 'api/v1/redis/settings', expect: { status: 200, code: 2000000 }, check: all(fast, (r, ctx) => fail(dataOf(r) && dataOf(r).loadedAt === ctx.settingsLoadedAt, 'loadedAt thay đổi dù là cache hit')) },
+        { group: 'cacheGlobal', title: 'Một setting (extraKeys #key) → MISS', method: 'GET', path: 'api/v1/redis/settings/maintenanceMode', expect: { status: 200, code: 2000000 }, check: slow },
+        { group: 'cacheGlobal', title: 'Một setting → HIT', method: 'GET', path: 'api/v1/redis/settings/maintenanceMode', expect: { status: 200, code: 2000000 }, check: fast },
+        { group: 'cacheGlobal', title: 'Bump GLOBAL', method: 'PUT', path: 'api/v1/redis/settings/maintenanceMode?value=true', expect: { status: 200, code: 2000000 } },
+        { group: 'cacheGlobal', title: 'Sau bump → MISS, loadedAt mới', method: 'GET', path: 'api/v1/redis/settings', expect: { status: 200, code: 2000000 }, check: all(slow, (r, ctx) => fail(dataOf(r) && dataOf(r).loadedAt !== ctx.settingsLoadedAt, 'loadedAt không đổi sau khi bump')) },
+
+        { group: 'semLocal', title: 'Blocking, giữ permit ~2s', method: 'GET', path: 'api/v1/semaphore/local/ORDER-001', expect: { status: 200, code: 2000000 } },
+        { group: 'semLocal', title: 'Timeout 500ms + fallback', method: 'GET', path: 'api/v1/semaphore/local/fallback/ORDER-002', expect: { status: 200, code: 2000000 } },
+        { group: 'semLocal', title: 'Callback void (notification)', method: 'GET', path: 'api/v1/semaphore/local/notify/USER-001', expect: { status: 200, code: 2000000 } },
+        { group: 'semLocal', title: 'Burst 6 vào 3 permit, timeout ngắn → 3 / 3', method: 'GET', path: 'api/v1/semaphore/local/burst?concurrency=6&holdMillis=1000&timeoutMillis=500', expect: { status: 200, code: 2000000 }, check: burst(3, 3) },
+        { group: 'semLocal', title: 'Burst 6 vào 3 permit, chờ đủ lâu → 6 / 0', method: 'GET', path: 'api/v1/semaphore/local/burst?concurrency=6&holdMillis=1000&timeoutMillis=5000', expect: { status: 200, code: 2000000 }, check: burst(6, 0) },
+
+        { group: 'semDist', title: 'Đặt lệnh qua permit Redis', method: 'GET', path: 'api/v1/semaphore/distributed/ORDER-100', expect: { status: 200, code: 2000000 } },
+        { group: 'semDist', title: 'Burst 6 vào 3 permit, timeout ngắn → 3 / 3', method: 'GET', path: 'api/v1/semaphore/distributed/burst?key=semaphore:test-burst&permits=3&concurrency=6&holdMillis=1000&timeoutMillis=500', expect: { status: 200, code: 2000000 }, check: burst(3, 3) },
+        { group: 'semDist', title: 'Burst 6 vào 3 permit, chờ đủ lâu → 6 / 0', method: 'GET', path: 'api/v1/semaphore/distributed/burst?key=semaphore:test-burst&permits=3&concurrency=6&holdMillis=1000&timeoutMillis=5000', expect: { status: 200, code: 2000000 }, check: burst(6, 0) },
+        { group: 'semDist', title: 'Key khác độc lập (1 permit) → 1 / 3', method: 'GET', path: 'api/v1/semaphore/distributed/burst?key=semaphore:test-other&permits=1&concurrency=4&holdMillis=500&timeoutMillis=300', expect: { status: 200, code: 2000000 }, check: burst(1, 3) },
+        { group: 'semDist', title: 'Blocking, chờ vô thời hạn', method: 'GET', path: 'api/v1/semaphore/distributed/blocking/ORDER-200', expect: { status: 200, code: 2000000 } },
+        { group: 'semDist', title: 'Blocking burst 6 vào 2 permit → 6 / 0', method: 'GET', path: 'api/v1/semaphore/distributed/blocking/burst?key=semaphore:test-blocking-burst&permits=2&concurrency=6&holdMillis=500', expect: { status: 200, code: 2000000 }, check: burst(6, 0) },
+
+        { group: 'lock', title: 'Tạo sản phẩm (stock 100, version 0)', method: 'POST', path: 'api/v1/lock/products', headers: json, body: (ctx) => ({ code: ctx.sku, name: 'Demo product', price: 100000, stock: 100 }), expect: { status: 200, code: 2000000 }, check: (r) => fail(dataOf(r) && dataOf(r).version === 0, `version = ${dataOf(r) && dataOf(r).version}`) },
+        { group: 'lock', title: 'Xem sản phẩm', method: 'GET', path: (ctx) => `api/v1/lock/products/${ctx.sku}`, expect: { status: 200, code: 2000000 }, check: stockIs(100), after: (r, ctx) => { ctx.version = dataOf(r) && dataOf(r).version; } },
+        { group: 'lock', title: 'Tạo trùng mã → 409', method: 'POST', path: 'api/v1/lock/products', headers: json, body: (ctx) => ({ code: ctx.sku, name: 'Demo product', price: 100000, stock: 100 }), expect: { status: 409, code: 4090004 } },
+        { group: 'lock', title: 'Tạo sai dữ liệu → lỗi theo field', method: 'POST', path: 'api/v1/lock/products', headers: json, body: () => ({ code: '', price: -1 }), expect: { status: 400, code: 4000010 }, check: hasErrors('code', 'name', 'price', 'stock') },
+        { group: 'lock', title: 'Sản phẩm không tồn tại → 404', method: 'GET', path: 'api/v1/lock/products/NOT-EXIST', expect: { status: 404, code: 4040006 } },
+        { group: 'lock', title: 'Cập nhật đúng version → version + 1', method: 'PUT', path: (ctx) => `api/v1/lock/products/${ctx.sku}`, headers: json, body: (ctx) => ({ name: 'Demo product v2', price: 120000, version: ctx.version }), expect: { status: 200, code: 2000000 }, check: (r, ctx) => fail(dataOf(r) && dataOf(r).version === ctx.version + 1, `version = ${dataOf(r) && dataOf(r).version}`) },
+        { group: 'lock', title: 'Cập nhật bằng version cũ → 409', method: 'PUT', path: (ctx) => `api/v1/lock/products/${ctx.sku}`, headers: json, body: (ctx) => ({ name: 'Demo product v3', price: 130000, version: ctx.version }), expect: { status: 409, code: 4090003 } },
+        { group: 'lock', title: 'Mua (optimistic + retry) → stock 99', method: 'POST', path: (ctx) => `api/v1/lock/products/${ctx.sku}/optimistic/purchase`, headers: json, body: () => ({ quantity: 1 }), expect: { status: 200, code: 2000000 }, check: stockIs(99) },
+        { group: 'lock', title: 'Mua (distributed lock) → stock 98', method: 'POST', path: (ctx) => `api/v1/lock/products/${ctx.sku}/distributed/purchase`, headers: json, body: () => ({ quantity: 1 }), expect: { status: 200, code: 2000000 }, check: stockIs(98) },
+        { group: 'lock', title: 'Đặt hàng, lock key #request.item.productCode → stock 96', method: 'POST', path: 'api/v1/lock/orders', headers: json, body: (ctx) => ({ customerId: 'CUS-001', item: { productCode: ctx.sku, quantity: 2 } }), expect: { status: 200, code: 2000000 }, check: stockIs(96) },
+        { group: 'lock', title: 'Đặt hàng sai object lồng → lỗi item.*', method: 'POST', path: 'api/v1/lock/orders', headers: json, body: () => ({ customerId: 'CUS-001', item: { quantity: 0 } }), expect: { status: 400, code: 4000010 }, check: hasErrors('item.productCode', 'item.quantity') },
+        { group: 'lock', title: 'Burst 20 đồng thời · optimistic', method: 'POST', path: (ctx) => `api/v1/lock/products/${ctx.sku}/burst?strategy=OPTIMISTIC&concurrency=20&quantity=1`, expect: { status: 200, code: 2000000 }, check: consistent },
+        { group: 'lock', title: 'Burst 20 đồng thời · distributed', method: 'POST', path: (ctx) => `api/v1/lock/products/${ctx.sku}/burst?strategy=DISTRIBUTED&concurrency=20&quantity=1`, expect: { status: 200, code: 2000000 }, check: consistent },
+        { group: 'lock', title: 'Tồn kho cuối = 56', method: 'GET', path: (ctx) => `api/v1/lock/products/${ctx.sku}`, expect: { status: 200, code: 2000000 }, check: stockIs(56) },
+        { group: 'lock', title: 'Mua vượt tồn kho → 400', method: 'POST', path: (ctx) => `api/v1/lock/products/${ctx.sku}/optimistic/purchase`, headers: json, body: () => ({ quantity: 100000 }), expect: { status: 400, code: 4000050 } },
+      ].map((t, i) => ({ ...t, id: `t${i}` }));
+
+      const state = {
+        results: {},
+        expanded: new Set(),
+        running: false,
+        abort: null,
+        currentId: null,
+        startedAt: 0,
+        finishedAt: 0,
+        filter: 'all',
+        search: '',
+        ctx: null,
+        timer: null,
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+      const storage = {
+        get(key, fallback) {
+          try { return localStorage.getItem(key) ?? fallback; } catch (e) { return fallback; }
+        },
+        set(key, value) {
+          try { localStorage.setItem(key, value); } catch (e) {}
+        },
+      };
+
+      const BASE_PRESETS = [
+        { label: 'Nginx → app', url: 'http://localhost/template/' },
+        { label: 'App trực tiếp', url: 'http://localhost:8080/' },
+      ];
+
+      function defaultBaseUrl() {
+        return BASE_PRESETS[0].url;
+      }
+
+      function baseUrl() {
+        let v = $('baseUrl').value.trim() || defaultBaseUrl();
+        return v.endsWith('/') ? v : v + '/';
+      }
+
+      function newContext() {
+        const runId = Date.now().toString(36).toUpperCase();
+        return { runId, uid: `ui-${runId.toLowerCase()}`, sku: `SKU-UI-${runId}` };
+      }
+
+      const METHOD_STYLE = {
+        GET: 'bg-sky-500/15 text-sky-300 ring-sky-400/30',
+        POST: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/30',
+        PUT: 'bg-amber-500/15 text-amber-300 ring-amber-400/30',
+        DELETE: 'bg-rose-500/15 text-rose-300 ring-rose-400/30',
+      };
+
+      const STATUS_META = {
+        idle: { label: 'Chưa chạy', dot: 'bg-slate-600', text: 'text-slate-400' },
+        queued: { label: 'Đang chờ', dot: 'bg-slate-400', text: 'text-slate-300' },
+        running: { label: 'Đang chạy', dot: 'bg-indigo-400 running-ring', text: 'text-indigo-300' },
+        pass: { label: 'Đạt', dot: 'bg-emerald-400', text: 'text-emerald-300' },
+        fail: { label: 'Lỗi', dot: 'bg-rose-400', text: 'text-rose-300' },
+        skipped: { label: 'Bỏ qua', dot: 'bg-slate-500', text: 'text-slate-400' },
+      };
+
+      function statusOf(id) {
+        return (state.results[id] && state.results[id].status) || 'idle';
+      }
+
+      function highlightJson(value) {
+        const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+        return esc(text).replace(/(&quot;(?:\\.|[^\\])*?&quot;)(\s*:)?|\b(true|false)\b|\bnull\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (m, str, colon, bool) => {
+          if (str) return colon ? `<span class="json-key">${str}</span>${colon}` : `<span class="json-string">${str}</span>`;
+          if (bool) return `<span class="json-bool">${m}</span>`;
+          if (m === 'null') return `<span class="json-null">${m}</span>`;
+          return `<span class="json-number">${m}</span>`;
+        });
+      }
+
+      function resolvedPath(test) {
+        if (!state.ctx) return typeof test.path === 'function' ? test.path({ uid: '{uid}', sku: '{sku}' }) : test.path;
+        return typeof test.path === 'function' ? test.path(state.ctx) : test.path;
+      }
+
+      function expectText(expect) {
+        return [`HTTP ${expect.status}`, expect.code ? `code ${expect.code}` : null].filter(Boolean).join(' · ');
+      }
+
+      function renderCard(test) {
+        const res = state.results[test.id] || {};
+        const st = statusOf(test.id);
+        const meta = STATUS_META[st];
+        const open = state.expanded.has(test.id);
+        const actual = res.httpStatus !== undefined ? [`HTTP ${res.httpStatus}`, res.code !== undefined && res.code !== null ? `code ${res.code}` : null].filter(Boolean).join(' · ') : null;
+        const border = st === 'fail' ? 'ring-rose-400/40 bg-rose-500/[0.04]' : st === 'pass' ? 'ring-emerald-400/20' : st === 'running' ? 'ring-indigo-400/50 bg-indigo-500/[0.05]' : 'ring-white/10';
+        const msText = res.ms !== undefined ? `${res.ms} ms` : '';
+        const tag = test.tag === 'external' ? '<span class="rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide bg-fuchsia-500/10 text-fuchsia-300 ring-1 ring-fuchsia-400/20">external</span>' : '';
+
+        let details = '';
+        if (open) {
+          const req = res.request || buildRequest(test, state.ctx || newContext());
+          details = `
+            <div class="border-t border-white/5 px-4 py-3 grid gap-3 md:grid-cols-2">
+              <div class="min-w-0">
+                <p class="text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">Request</p>
+                <div class="rounded-lg bg-slate-950/70 ring-1 ring-white/5 p-3 font-mono text-[11.5px] overflow-x-auto scroll-thin">
+                  <div class="text-slate-200 break-all">${esc(req.method)} ${esc(req.url)}</div>
+                  ${Object.entries(req.headers).map(([k, v]) => `<div class="text-slate-400">${esc(k)}: <span class="text-slate-300">${esc(v)}</span></div>`).join('')}
+                  ${req.body ? `<pre class="mt-2 whitespace-pre-wrap">${highlightJson(JSON.parse(req.body))}</pre>` : ''}
+                </div>
+              </div>
+              <div class="min-w-0">
+                <p class="text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">Response ${res.httpStatus !== undefined ? `· HTTP ${res.httpStatus} · ${res.ms} ms` : ''}</p>
+                <div class="rounded-lg bg-slate-950/70 ring-1 ring-white/5 p-3 font-mono text-[11.5px] max-h-80 overflow-auto scroll-thin">
+                  ${res.raw !== undefined ? `<pre class="whitespace-pre-wrap break-all">${res.body !== undefined ? highlightJson(res.body) : esc(res.raw)}</pre>` : '<span class="text-slate-500">Chưa có response</span>'}
+                </div>
+              </div>
+              ${res.reason ? `<div class="md:col-span-2 rounded-lg bg-rose-500/10 ring-1 ring-rose-400/30 px-3 py-2 text-sm text-rose-200">${esc(res.reason)}</div>` : ''}
+            </div>`;
+        }
+
+        return `
+          <article id="card-${test.id}" class="rounded-xl bg-white/[0.025] ring-1 ${border} transition">
+            <div class="flex items-center gap-3 px-4 py-3">
+              <button data-toggle="${test.id}" class="flex flex-1 items-center gap-3 min-w-0 text-left">
+                <span class="h-2.5 w-2.5 shrink-0 rounded-full ${meta.dot}"></span>
+                <span class="shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold font-mono ring-1 ${METHOD_STYLE[test.method]}">${test.method}</span>
+                <span class="min-w-0 flex-1">
+                  <span class="flex items-center gap-2"><span class="text-sm font-medium text-slate-100 truncate">${esc(test.title)}</span>${tag}</span>
+                  <span class="block font-mono text-[11.5px] text-slate-400 truncate">/${esc(resolvedPath(test))}</span>
+                </span>
+              </button>
+              <div class="hidden sm:flex flex-col items-end gap-0.5 shrink-0 text-[11px] font-mono">
+                <span class="text-slate-500">kỳ vọng ${esc(expectText(test.expect))}</span>
+                <span class="${st === 'fail' ? 'text-rose-300' : st === 'pass' ? 'text-emerald-300' : 'text-slate-500'}">${actual ? `thực tế ${esc(actual)}` : esc(meta.label)}</span>
+              </div>
+              <span class="w-16 shrink-0 text-right font-mono text-xs ${res.ms > 2000 ? 'text-amber-300' : 'text-slate-400'}">${msText}</span>
+              <button data-run="${test.id}" title="Chạy test này" class="shrink-0 rounded-lg p-1.5 text-slate-400 ring-1 ring-white/10 hover:text-white hover:bg-white/5 disabled:opacity-30" ${state.running ? 'disabled' : ''}>
+                <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14Z" /></svg>
+              </button>
+              <button data-toggle="${test.id}" class="shrink-0 rounded-lg p-1.5 text-slate-400 hover:text-white">
+                <svg viewBox="0 0 24 24" class="h-4 w-4 transition ${open ? 'rotate-180' : ''}" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+              </button>
+            </div>
+            ${details}
+          </article>`;
+      }
+
+      function visibleTests(groupId) {
+        const q = state.search.toLowerCase();
+        return TESTS.filter((t) => t.group === groupId)
+          .filter((t) => state.filter === 'all' || (state.filter === 'idle' ? ['idle', 'queued', 'skipped'].includes(statusOf(t.id)) : statusOf(t.id) === state.filter))
+          .filter((t) => !q || `${t.title} ${t.method} ${resolvedPath(t)}`.toLowerCase().includes(q));
+      }
+
+      function groupStats(groupId) {
+        const tests = TESTS.filter((t) => t.group === groupId);
+        const count = (s) => tests.filter((t) => statusOf(t.id) === s).length;
+        return { total: tests.length, pass: count('pass'), fail: count('fail'), running: count('running') };
+      }
+
+      function renderList() {
+        const html = GROUPS.map((g) => {
+          const tests = visibleTests(g.id);
+          if (!tests.length) return '';
+          const s = groupStats(g.id);
+          return `
+            <section id="group-${g.id}" class="scroll-mt-28">
+              <div class="flex flex-wrap items-end justify-between gap-2 mb-2 px-1">
+                <div>
+                  <h2 class="text-sm font-semibold text-white">${esc(g.name)}</h2>
+                  <p class="text-xs text-slate-400">${esc(g.desc)}</p>
+                </div>
+                <div class="flex items-center gap-2 text-xs">
+                  <span class="font-mono text-slate-400">${s.pass + s.fail}/${s.total}</span>
+                  <button data-run-group="${g.id}" class="rounded-md px-2 py-1 ring-1 ring-white/10 text-slate-300 hover:bg-white/5 disabled:opacity-30" ${state.running ? 'disabled' : ''}>Chạy nhóm</button>
+                </div>
+              </div>
+              <div class="flex flex-col gap-2">${tests.map(renderCard).join('')}</div>
+            </section>`;
+        }).join('');
+        $('testList').innerHTML = html || '<div class="rounded-xl ring-1 ring-white/10 p-8 text-center text-sm text-slate-400">Không có test phù hợp bộ lọc</div>';
+      }
+
+      function renderNav() {
+        $('groupNav').innerHTML = GROUPS.map((g) => {
+          const s = groupStats(g.id);
+          const done = s.pass + s.fail;
+          const pct = Math.round((done / s.total) * 100);
+          const color = s.fail ? 'bg-rose-400' : s.running ? 'bg-indigo-400' : done === s.total ? 'bg-emerald-400' : 'bg-slate-500';
+          return `
+            <a href="#group-${g.id}" class="group rounded-lg px-2 py-2 hover:bg-white/5 transition">
+              <div class="flex items-center gap-2">
+                <span class="h-2 w-2 rounded-full ${color} ${s.running ? 'running-ring' : ''}"></span>
+                <span class="flex-1 text-sm text-slate-200 truncate">${esc(g.name)}</span>
+                ${s.fail ? `<span class="rounded px-1.5 text-[10.5px] font-mono bg-rose-500/15 text-rose-300">${s.fail}</span>` : ''}
+                <span class="text-[11px] font-mono text-slate-500">${s.pass}/${s.total}</span>
+              </div>
+              <div class="mt-1.5 ml-4 h-1 rounded-full bg-white/5 overflow-hidden"><div class="h-full ${s.fail ? 'bg-rose-400/70' : 'bg-emerald-400/70'}" style="width:${pct}%"></div></div>
+            </a>`;
+        }).join('');
+      }
+
+      function renderFilter() {
+        const opts = [['all', 'Tất cả'], ['fail', 'Lỗi'], ['pass', 'Đạt'], ['idle', 'Chưa chạy']];
+        $('statusFilter').innerHTML = opts.map(([v, l]) => `<button data-filter="${v}" class="rounded-md px-2.5 py-1 transition ${state.filter === v ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'}">${l}</button>`).join('');
+      }
+
+      function renderStats() {
+        const total = TESTS.length;
+        const pass = TESTS.filter((t) => statusOf(t.id) === 'pass').length;
+        const failed = TESTS.filter((t) => statusOf(t.id) === 'fail').length;
+        const done = pass + failed;
+        $('statTotal').textContent = total;
+        $('statPass').textContent = pass;
+        $('statFail').textContent = failed;
+        $('statPending').textContent = total - done;
+        $('statRate').textContent = done ? `${Math.round((pass / done) * 100)}%` : '–';
+        const end = state.running ? performance.now() : state.finishedAt;
+        $('statElapsed').textContent = state.startedAt ? `${((end - state.startedAt) / 1000).toFixed(1)}s` : '0.0s';
+
+        const pct = Math.round((done / total) * 100);
+        $('progressPercent').textContent = `${pct}%`;
+        $('progressBar').innerHTML = `
+          <div class="h-full bg-emerald-400 transition-all" style="width:${(pass / total) * 100}%"></div>
+          <div class="h-full bg-rose-400 transition-all" style="width:${(failed / total) * 100}%"></div>
+          ${state.running ? `<div class="h-full bg-indigo-400/70 progress-stripes" style="width:${100 / total}%"></div>` : ''}`;
+
+        const current = TESTS.find((t) => t.id === state.currentId);
+        if (state.running && current) {
+          $('progressLabel').innerHTML = `<span class="text-indigo-300">Đang chạy</span> · ${esc(GROUPS.find((g) => g.id === current.group).name)} · <span class="text-white">${esc(current.title)}</span>`;
+        } else if (done === 0) {
+          $('progressLabel').textContent = 'Sẵn sàng';
+        } else {
+          $('progressLabel').innerHTML = failed ? `<span class="text-rose-300">Hoàn tất với ${failed} lỗi</span>` : '<span class="text-emerald-300">Hoàn tất, tất cả đều đạt</span>';
+        }
+        $('liveDot').className = `h-2 w-2 rounded-full ${state.running ? 'bg-emerald-400 running-ring' : 'bg-slate-500'}`;
+      }
+
+      function renderAll() {
+        renderStats();
+        renderNav();
+        renderFilter();
+        renderList();
+        $('btnRunAll').disabled = state.running;
+        $('btnStop').disabled = !state.running;
+        $('btnReset').disabled = state.running;
+      }
+
+      function log(level, message, extra) {
+        const colors = { info: 'text-slate-300', pass: 'text-emerald-300', fail: 'text-rose-300', run: 'text-indigo-300', warn: 'text-amber-300' };
+        const icons = { info: '•', pass: '✓', fail: '✗', run: '▶', warn: '!' };
+        const time = new Date().toLocaleTimeString('vi-VN', { hour12: false }) + '.' + String(new Date().getMilliseconds()).padStart(3, '0');
+        const row = document.createElement('div');
+        row.dataset.level = level;
+        row.className = `flex gap-2 py-0.5 ${colors[level]} ${$('logOnlyFail').checked && level !== 'fail' ? 'hidden' : ''}`;
+        row.innerHTML = `<span class="text-slate-600 shrink-0">${time}</span><span class="shrink-0">${icons[level]}</span><span class="break-all">${esc(message)}${extra ? ` <span class="text-slate-500">${esc(extra)}</span>` : ''}</span>`;
+        const box = $('log');
+        const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+        box.appendChild(row);
+        if (stick) box.scrollTop = box.scrollHeight;
+      }
+
+      function buildRequest(test, ctx) {
+        const headers = { 'Accept-Language': $('lang').value, ...(test.headers || {}) };
+        const body = test.body ? JSON.stringify(test.body(ctx)) : null;
+        const path = typeof test.path === 'function' ? test.path(ctx) : test.path;
+        return { method: test.method, url: baseUrl() + path, headers, body };
+      }
+
+      async function execute(test) {
+        const req = buildRequest(test, state.ctx);
+        state.currentId = test.id;
+        state.results[test.id] = { status: 'running', request: req };
+        log('run', `${test.method} /${resolvedPath(test)}`, test.title);
+        renderAll();
+
+        const t0 = performance.now();
+        let res;
+        try {
+          const response = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, signal: state.abort.signal });
+          const raw = await response.text();
+          let body;
+          try { body = JSON.parse(raw); } catch (e) { body = undefined; }
+          const code = body && body.meta ? body.meta.code : undefined;
+          res = { status: 'pass', request: req, httpStatus: response.status, code, raw, body, ms: Math.round(performance.now() - t0) };
+          const reasons = [];
+          if (response.status !== test.expect.status) reasons.push(`HTTP kỳ vọng ${test.expect.status}, nhận ${response.status}`);
+          if (test.expect.code && code !== test.expect.code) reasons.push(`code kỳ vọng ${test.expect.code}, nhận ${code}`);
+          if (!reasons.length && test.check) {
+            const r = test.check(res, state.ctx);
+            if (r) reasons.push(r);
+          }
+          if (!reasons.length && test.after) test.after(res, state.ctx);
+          if (reasons.length) {
+            res.status = 'fail';
+            res.reason = reasons.join(' · ');
+          }
+        } catch (e) {
+          if (e.name === 'AbortError') {
+            state.results[test.id] = { status: 'skipped', request: req };
+            log('warn', 'Đã dừng', test.title);
+            return 'aborted';
+          }
+          res = { status: 'fail', request: req, ms: Math.round(performance.now() - t0), raw: String(e), reason: `Không gọi được API: ${e.message}. Kiểm tra stack đang chạy và Base URL (dùng Nginx http://localhost/template/ để có CORS).` };
+        }
+        state.results[test.id] = res;
+        if (res.status === 'fail') {
+          state.expanded.add(test.id);
+          log('fail', `${test.title}`, res.reason);
+        } else {
+          log('pass', `${test.title}`, `HTTP ${res.httpStatus}${res.code ? ' · ' + res.code : ''} · ${res.ms}ms`);
+        }
+        renderAll();
+        return res.status;
+      }
+
+      async function run(tests, label) {
+        if (state.running) return;
+        state.running = true;
+        state.abort = new AbortController();
+        state.startedAt = performance.now();
+        state.finishedAt = 0;
+        state.ctx = state.ctx && label !== 'all' ? state.ctx : newContext();
+        tests.forEach((t) => { state.results[t.id] = { status: 'queued' }; state.expanded.delete(t.id); });
+        log('info', `Bắt đầu: ${label === 'all' ? 'toàn bộ' : label} (${tests.length} test)`, `runId=${state.ctx.runId} · sku=${state.ctx.sku} · uid=${state.ctx.uid}`);
+        state.timer = setInterval(renderStats, 100);
+        renderAll();
+
+        for (const test of tests) {
+          const outcome = await execute(test);
+          if (outcome === 'aborted') break;
+          if (outcome === 'fail' && $('stopOnFail').checked) {
+            log('warn', 'Dừng vì gặp lỗi (đang bật "Dừng khi lỗi")');
+            break;
+          }
+        }
+        tests.forEach((t) => { if (statusOf(t.id) === 'queued') state.results[t.id] = { status: 'skipped' }; });
+
+        clearInterval(state.timer);
+        state.running = false;
+        state.currentId = null;
+        state.finishedAt = performance.now();
+        const ran = tests.filter((t) => ['pass', 'fail'].includes(statusOf(t.id)));
+        const failed = ran.filter((t) => statusOf(t.id) === 'fail').length;
+        log(failed ? 'fail' : 'pass', `Kết thúc: ${ran.length - failed}/${ran.length} đạt`, `${((state.finishedAt - state.startedAt) / 1000).toFixed(1)}s`);
+        renderAll();
+      }
+
+      function runGroup(groupId) {
+        const tests = TESTS.filter((t) => t.group === groupId);
+        run(tests, GROUPS.find((g) => g.id === groupId).name);
+      }
+
+      function runSingle(id) {
+        run([TESTS.find((t) => t.id === id)], 'một test');
+      }
+
+      async function pollHealth() {
+        try {
+          const r = await fetch(baseUrl() + 'actuator/health', { cache: 'no-store' });
+          const body = await r.json();
+          const up = body.status === 'UP';
+          $('healthDot').className = `h-2.5 w-2.5 rounded-full ${up ? 'bg-emerald-400' : 'bg-rose-400'}`;
+          $('healthStatus').textContent = body.status;
+          $('healthStatus').className = `text-xs font-mono ${up ? 'text-emerald-300' : 'text-rose-300'}`;
+          const comps = body.components || {};
+          $('healthComponents').innerHTML = Object.entries(comps).map(([name, c]) => {
+            const tone = c.status === 'UP' ? 'up' : c.status === 'UNKNOWN' ? 'unknown' : 'down';
+            const chip = { up: 'ring-emerald-400/20 bg-emerald-500/5 text-emerald-200', unknown: 'ring-white/10 bg-white/5 text-slate-400', down: 'ring-rose-400/30 bg-rose-500/10 text-rose-200' }[tone];
+            const dot = { up: 'bg-emerald-400', unknown: 'bg-slate-500', down: 'bg-rose-400' }[tone];
+            const detail = c.details && (c.details.database || c.details.version || '');
+            return `<span title="${esc(c.status)} ${esc(JSON.stringify(c.details || {}))}" class="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs ring-1 ${chip}"><span class="h-1.5 w-1.5 rounded-full ${dot}"></span>${esc(name)}${detail ? `<span class="text-slate-400">${esc(detail)}</span>` : ''}</span>`;
+          }).join('');
+          $('corsWarning').classList.add('hidden');
+        } catch (e) {
+          $('healthDot').className = 'h-2.5 w-2.5 rounded-full bg-rose-400';
+          $('healthStatus').textContent = 'không kết nối được';
+          $('healthStatus').className = 'text-xs font-mono text-rose-300';
+          $('healthComponents').innerHTML = '';
+          $('corsWarning').classList.remove('hidden');
+          $('corsWarning').innerHTML = `Không gọi được <span class="font-mono">${esc(baseUrl())}actuator/health</span>. Kiểm tra stack đã chạy (<span class="font-mono">docker compose --env-file .env.docker up -d</span>). Khi mở file trực tiếp, hãy gọi qua Nginx <span class="font-mono">http://localhost/template/</span> vì Nginx mới trả header CORS; gọi thẳng app :8080 sẽ bị trình duyệt chặn.`;
+        }
+        $('healthChecked').textContent = `cập nhật ${new Date().toLocaleTimeString('vi-VN', { hour12: false })}`;
+      }
+
+      function setupLinks() {
+        const host = new URL(baseUrl()).hostname || 'localhost';
+        $('linkKafkaUi').href = `http://${host}:8081/`;
+        $('linkRedisInsight').href = `http://${host}:5540/`;
+        $('linkHealth').href = baseUrl() + 'actuator/health';
+      }
+
+      function init() {
+        $('basePresets').innerHTML = BASE_PRESETS.map((p) => `<option value="${p.url}">${p.label}</option>`).join('');
+        $('baseUrl').value = storage.get('tc.baseUrl', defaultBaseUrl());
+        $('lang').value = storage.get('tc.lang', 'vi');
+        $('stopOnFail').checked = storage.get('tc.stopOnFail', 'false') === 'true';
+
+        $('baseUrl').addEventListener('change', () => { storage.set('tc.baseUrl', $('baseUrl').value.trim()); setupLinks(); pollHealth(); });
+        $('lang').addEventListener('change', () => storage.set('tc.lang', $('lang').value));
+        $('stopOnFail').addEventListener('change', () => storage.set('tc.stopOnFail', String($('stopOnFail').checked)));
+
+        $('btnRunAll').addEventListener('click', () => run(TESTS, 'all'));
+        $('btnStop').addEventListener('click', () => state.abort && state.abort.abort());
+        $('btnReset').addEventListener('click', () => {
+          state.results = {};
+          state.expanded.clear();
+          state.startedAt = 0;
+          state.finishedAt = 0;
+          state.ctx = null;
+          log('info', 'Đã reset kết quả');
+          renderAll();
+        });
+        $('btnClearLog').addEventListener('click', () => { $('log').innerHTML = ''; });
+        $('logOnlyFail').addEventListener('change', () => {
+          const only = $('logOnlyFail').checked;
+          [...$('log').children].forEach((row) => row.classList.toggle('hidden', only && row.dataset.level !== 'fail'));
+        });
+        $('search').addEventListener('input', (e) => { state.search = e.target.value; renderList(); });
+        $('btnExpandFailed').addEventListener('click', () => {
+          TESTS.filter((t) => statusOf(t.id) === 'fail').forEach((t) => state.expanded.add(t.id));
+          renderList();
+        });
+
+        document.addEventListener('click', (e) => {
+          const el = e.target.closest('[data-toggle],[data-run],[data-run-group],[data-filter]');
+          if (!el) return;
+          if (el.dataset.toggle) {
+            state.expanded.has(el.dataset.toggle) ? state.expanded.delete(el.dataset.toggle) : state.expanded.add(el.dataset.toggle);
+            renderList();
+          } else if (el.dataset.run) {
+            runSingle(el.dataset.run);
+          } else if (el.dataset.runGroup) {
+            runGroup(el.dataset.runGroup);
+          } else if (el.dataset.filter) {
+            state.filter = el.dataset.filter;
+            renderFilter();
+            renderList();
+          }
+        });
+
+        setupLinks();
+        renderAll();
+        log('info', `Sẵn sàng · ${TESTS.length} test trong ${GROUPS.length} nhóm`, baseUrl());
+        pollHealth();
+        setInterval(pollHealth, 5000);
+      }
+
+      init();
+    </script>
+  </body>
+</html>

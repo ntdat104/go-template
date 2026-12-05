@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"sync"
 	"time"
 
@@ -13,12 +14,6 @@ import (
 	"github.com/ntdat104/go-template/pkg/idgen"
 )
 
-// Distributed is a cluster-wide semaphore stored in a Redis sorted set.
-//
-// Each holder is a member whose score is its lease expiry (Redis server time, ms).
-// Expired members are purged before every acquire, so a crashed instance can never
-// leak permits (a known pitfall of counter-based semaphores such as Redisson RSemaphore).
-// While fn runs, a watchdog renews the lease every lease/3.
 type Distributed struct {
 	rdb     redis.UniversalClient
 	key     string
@@ -26,10 +21,8 @@ type Distributed struct {
 	lease   time.Duration
 }
 
-// DistributedOption customises a Distributed semaphore.
 type DistributedOption func(*Distributed)
 
-// WithLease sets how long a permit survives without renewal (default 30s).
 func WithLease(d time.Duration) DistributedOption {
 	return func(s *Distributed) { s.lease = d }
 }
@@ -41,30 +34,6 @@ func NewDistributed(rdb redis.UniversalClient, key string, permits int, opts ...
 	}
 	return s
 }
-
-// KEYS[1]=zset; ARGV[1]=lease ms, ARGV[2]=permits, ARGV[3]=token
-var acquireScript = redis.NewScript(`
-local t = redis.call('TIME')
-local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
-if redis.call('ZCARD', KEYS[1]) < tonumber(ARGV[2]) then
-  redis.call('ZADD', KEYS[1], now + tonumber(ARGV[1]), ARGV[3])
-  redis.call('PEXPIRE', KEYS[1], ARGV[1])
-  return 1
-end
-return 0
-`)
-
-// KEYS[1]=zset; ARGV[1]=lease ms, ARGV[2]=token. Returns 0 when the lease was already lost.
-var renewScript = redis.NewScript(`
-local t = redis.call('TIME')
-local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-if redis.call('ZADD', KEYS[1], 'XX', 'CH', now + tonumber(ARGV[1]), ARGV[2]) == 1 then
-  redis.call('PEXPIRE', KEYS[1], ARGV[1])
-  return 1
-end
-return 0
-`)
 
 const (
 	minBackoff = 10 * time.Millisecond
@@ -82,8 +51,8 @@ func (s *Distributed) Acquire(ctx context.Context) (func(), error) {
 		if ok {
 			return s.startLease(ctx, token), nil
 		}
-		// Full jitter avoids thundering herds when many waiters poll the same key.
-		wait := time.Duration(rand.Int64N(int64(backoff))) + minBackoff //nolint:gosec // jitter, not security
+
+		wait := time.Duration(rand.Int64N(int64(backoff))) + minBackoff //nolint:gosec
 		select {
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -97,15 +66,52 @@ func (s *Distributed) Acquire(ctx context.Context) (func(), error) {
 }
 
 func (s *Distributed) tryAcquire(ctx context.Context, token string) (bool, error) {
-	n, err := acquireScript.Run(ctx, s.rdb, []string{s.key}, s.lease.Milliseconds(), s.permits, token).Int()
+	acquired := false
+	err := s.rdb.Watch(ctx, func(tx *redis.Tx) error {
+		now, err := tx.Time(ctx).Result()
+		if err != nil {
+			return err
+		}
+		nowMs := now.UnixMilli()
+		holders, err := tx.ZCount(ctx, s.key, "("+strconv.FormatInt(nowMs, 10), "+inf").Result()
+		if err != nil {
+			return err
+		}
+		if holders >= int64(s.permits) {
+			return nil
+		}
+		_, err = tx.TxPipelined(ctx, func(p redis.Pipeliner) error {
+			p.ZRemRangeByScore(ctx, s.key, "-inf", strconv.FormatInt(nowMs, 10))
+			p.ZAdd(ctx, s.key, redis.Z{Score: float64(nowMs + s.lease.Milliseconds()), Member: token})
+			p.PExpire(ctx, s.key, s.lease)
+			return nil
+		})
+		acquired = err == nil
+		return err
+	}, s.key)
+	if errors.Is(err, redis.TxFailedErr) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("semaphore %s: acquire: %w", s.key, err)
 	}
-	return n == 1, nil
+	return acquired, nil
+}
+
+func (s *Distributed) renew(ctx context.Context, token string) error {
+	now, err := s.rdb.Time(ctx).Result()
+	if err != nil {
+		return err
+	}
+	_, err = s.rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
+		p.ZAddArgs(ctx, s.key, redis.ZAddArgs{XX: true, Ch: true, Members: []redis.Z{{Score: float64(now.UnixMilli() + s.lease.Milliseconds()), Member: token}}})
+		p.PExpire(ctx, s.key, s.lease)
+		return nil
+	})
+	return err
 }
 
 func (s *Distributed) startLease(ctx context.Context, token string) func() {
-	// The lease outlives the acquire call: keep ctx values but not its cancellation.
 	ctx = context.WithoutCancel(ctx)
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -119,7 +125,7 @@ func (s *Distributed) startLease(ctx context.Context, token string) func() {
 				return
 			case <-t.C:
 				rctx, cancel := context.WithTimeout(ctx, s.lease/3)
-				_ = renewScript.Run(rctx, s.rdb, []string{s.key}, s.lease.Milliseconds(), token).Err()
+				_ = s.renew(rctx, token)
 				cancel()
 			}
 		}
@@ -132,7 +138,7 @@ func (s *Distributed) startLease(ctx context.Context, token string) func() {
 			<-done
 			rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
-			_ = s.rdb.ZRem(rctx, s.key, token).Err() // best effort; lease expiry is the safety net
+			_ = s.rdb.ZRem(rctx, s.key, token).Err()
 		})
 	}
 }

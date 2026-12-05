@@ -19,7 +19,7 @@ func TestRunnerWaitsForTasks(t *testing.T) {
 	for range 5 {
 		r.Go(ctx, "t", func(ctx context.Context) {
 			time.Sleep(20 * time.Millisecond)
-			if ctx.Err() == nil { // detached from the cancelled parent
+			if ctx.Err() == nil {
 				n.Add(1)
 			}
 		})

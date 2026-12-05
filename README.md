@@ -2,7 +2,7 @@
 
 Service template in Go — a rewrite of the Spring Boot `template` project.
 
-**Stack:** Go 1.26 · chi · pgx + sqlc · goose · go-redis · otter · franz-go (Kafka) · slog · validator · Prometheus
+**Stack:** Go 1.26 · chi · pgx + sqlc · goose · go-redis · franz-go (Kafka) · slog · validator · Prometheus
 
 Why these choices, the folder layout and the Java → Go mapping are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -12,7 +12,11 @@ Why these choices, the folder layout and the Java → Go mapping are in [docs/AR
 - Request validation with per-constraint error codes (`errcode` struct tag)
 - PostgreSQL with type-safe SQL (sqlc), embedded migrations (goose), explicit transactions with after-commit hooks
 - Transactional **outbox** → Kafka → idempotent **inbox**, with relay/sweeper, retries and dead-letter topic
-- Redis cache-aside with stampede protection, in-process cache (otter ≈ Caffeine)
+- Redis **version cache** (`pkg/versioncache`): versioned data keys, O(1) invalidation by `INCR`, per-instance single-flight, fallback to the loader when Redis fails
+- **Activity log** for every `/api/**` request and for service methods (`pkg/activitylog`)
+- Locking demo on `products`: optimistic lock (version column + retry around `store.InTx`) and Redis distributed lock with watchdog (`pkg/redislock`); see [docs/LOCKING-GUIDE.md](docs/LOCKING-GUIDE.md)
+- No Redis Lua scripts anywhere: single commands or WATCH/MULTI/EXEC only
+- Browser test console [`index.html`](index.html) (58 checks, set Base URL to the nginx prefix)
 - Local and distributed (Redis) semaphores, leak-free on crashes
 - Outbound HTTP client with timeouts and request-id propagation
 - Background goroutines and bounded worker pool, both drained on shutdown
@@ -34,6 +38,9 @@ Everything in Docker, app included:
 ```bash
 make up           # docker compose --profile app up -d --build
 ```
+
+This also starts nginx in front of the app: `http://localhost/template/...` → app `/...`, with CORS,
+per-IP rate limiting and request-id propagation. See [docs/NGINX-SETUP-GUIDE.md](docs/NGINX-SETUP-GUIDE.md).
 
 No `make`? Every target is a one-liner in the [Makefile](Makefile), e.g. `go run ./cmd/api`.
 

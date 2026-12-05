@@ -16,7 +16,6 @@ import (
 	"github.com/ntdat104/go-template/pkg/semaphore"
 )
 
-// Semaphore exposes local and distributed semaphore samples.
 type Semaphore struct {
 	rw  *response.Writer
 	svc *service.SemaphoreService
@@ -43,7 +42,6 @@ func describe(result string, start time.Time) map[string]any {
 	return map[string]any{"result": result, "elapsedMillis": time.Since(start).Milliseconds()}
 }
 
-// single wraps a service call taking the {orderId} path parameter.
 func (h *Semaphore) single(fn func(context.Context, string) (string, error)) response.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		start := time.Now()
@@ -91,7 +89,6 @@ func parseBurst(r *http.Request, defConcurrency, defHold, defTimeout int) (burst
 	}, nil
 }
 
-// runBurst fires p.concurrency tasks at once (a .http file can only send sequential requests).
 func runBurst(ctx context.Context, p burstParams, task func(ctx context.Context, i int) (string, error)) map[string]any {
 	start := time.Now()
 	tasks := make([]map[string]any, p.concurrency)

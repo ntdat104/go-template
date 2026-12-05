@@ -1,5 +1,3 @@
-// Package app is the composition root: it builds every dependency by hand (no DI framework),
-// starts the components and shuts them down gracefully in reverse order.
 package app
 
 import (
@@ -18,9 +16,11 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/ntdat104/go-template/internal/apperr"
 	"github.com/ntdat104/go-template/internal/client/randomuser"
 	"github.com/ntdat104/go-template/internal/config"
 	"github.com/ntdat104/go-template/internal/domain"
+	"github.com/ntdat104/go-template/internal/i18n"
 	"github.com/ntdat104/go-template/internal/messaging/inbox"
 	"github.com/ntdat104/go-template/internal/messaging/outbox"
 	"github.com/ntdat104/go-template/internal/platform/httpclient"
@@ -32,8 +32,11 @@ import (
 	httptransport "github.com/ntdat104/go-template/internal/transport/http"
 	"github.com/ntdat104/go-template/internal/transport/http/handler"
 	"github.com/ntdat104/go-template/internal/transport/http/response"
+	"github.com/ntdat104/go-template/pkg/activitylog"
 	"github.com/ntdat104/go-template/pkg/async"
+	"github.com/ntdat104/go-template/pkg/redislock"
 	"github.com/ntdat104/go-template/pkg/timeutil"
+	"github.com/ntdat104/go-template/pkg/versioncache"
 )
 
 type App struct {
@@ -52,7 +55,6 @@ type App struct {
 	server   *http.Server
 }
 
-// New connects to every dependency. On error, whatever was opened is closed.
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *App, err error) {
 	a := &App{cfg: cfg, log: log}
 	defer func() {
@@ -106,18 +108,31 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *App, err
 	}
 
 	rw := &response.Writer{ServiceCode: cfg.App.ServiceCode, Log: log}
+	activity := activitylog.New(log, domain.ServiceName, domain.ServiceVersion, func(ctx context.Context, success bool) string {
+		if success {
+			return i18n.Message(ctx, apperr.Success)
+		}
+		return i18n.Message(ctx, apperr.InternalServerError)
+	})
+	versionCache := versioncache.New(a.rdb, log)
+	locks := redislock.New(a.rdb, log)
 	a.health = handler.NewHealth(
 		[]handler.Check{{Name: "db", Fn: store.Ping}, {Name: "redis", Fn: a.redisPing}, {Name: "kafka", Fn: a.producer.Ping}},
 		[]handler.Check{{Name: "db", Fn: store.Ping}, {Name: "redis", Fn: a.redisPing}},
 	)
 	router := httptransport.NewRouter(
-		httptransport.RouterConfig{RequestTimeout: cfg.HTTP.RequestTimeout, MaxBodyBytes: cfg.HTTP.MaxBodyBytes},
+		httptransport.RouterConfig{
+			RequestTimeout: cfg.HTTP.RequestTimeout,
+			MaxBodyBytes:   cfg.HTTP.MaxBodyBytes,
+			ActivityLog:    activity.Middleware,
+		},
 		rw,
 		a.health,
 		handler.NewTest(rw, a.runner, a.workers, log),
-		handler.NewCache(rw, service.NewUserCacheService(a.rdb, cfg.Redis.CacheTTL), a.rdb, log),
+		handler.NewCache(rw, service.NewUserCacheService(versionCache, activity)),
 		handler.NewSystemConfig(rw, service.NewSystemConfigService(store, a.outbox), ru),
 		handler.NewSemaphore(rw, service.NewSemaphoreService(a.rdb, log)),
+		handler.NewLock(rw, service.NewProductService(store, locks, activity, log)),
 	)
 
 	a.server = &http.Server{
@@ -134,7 +149,6 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *App, err
 
 func (a *App) redisPing(ctx context.Context) error { return a.rdb.Ping(ctx).Err() }
 
-// Run blocks until ctx is cancelled (SIGINT/SIGTERM) or a component fails, then shuts down.
 func (a *App) Run(ctx context.Context) error {
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", a.server.Addr)
@@ -142,8 +156,6 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("listen %s: %w", a.server.Addr, err)
 	}
 
-	// Background loops stop with bgCtx, which is cancelled only after HTTP has drained,
-	// so in-flight requests can still enqueue/publish.
 	bgCtx, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopBackground()
 
@@ -170,7 +182,6 @@ func (a *App) Run(ctx context.Context) error {
 }
 
 func (a *App) shutdown(parent context.Context, stopBackground context.CancelFunc) {
-	// parent is already cancelled: keep its values, give shutdown its own deadline.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), a.cfg.HTTP.ShutdownTimeout)
 	defer cancel()
 	a.log.InfoContext(ctx, "shutting down")

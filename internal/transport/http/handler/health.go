@@ -10,17 +10,11 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// Check is a named dependency probe.
 type Check struct {
 	Name string
 	Fn   func(ctx context.Context) error
 }
 
-// Health exposes Spring-Actuator-compatible probes:
-//
-//	/actuator/health            all checks
-//	/actuator/health/liveness   process is alive (no dependency checks)
-//	/actuator/health/readiness  ready to receive traffic (readiness checks + not shutting down)
 type Health struct {
 	checks    []Check
 	readiness []Check
@@ -31,7 +25,6 @@ func NewHealth(checks, readiness []Check) *Health {
 	return &Health{checks: checks, readiness: readiness}
 }
 
-// Drain makes readiness fail, so load balancers stop sending traffic before shutdown.
 func (h *Health) Drain() { h.draining.Store(true) }
 
 func (h *Health) Routes(r chi.Router) {

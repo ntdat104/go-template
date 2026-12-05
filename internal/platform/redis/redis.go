@@ -1,4 +1,3 @@
-// Package redis creates the go-redis client.
 package redis
 
 import (

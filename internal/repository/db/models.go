@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/ntdat104/go-template/internal/domain"
 )
 
@@ -51,6 +52,19 @@ type OutboxEvent struct {
 	CreatedDate      time.Time           `json:"createdDate"`
 	LastModifiedBy   *string             `json:"lastModifiedBy"`
 	LastModifiedDate time.Time           `json:"lastModifiedDate"`
+}
+
+type Product struct {
+	ID               int64          `json:"id"`
+	Code             string         `json:"code"`
+	Name             string         `json:"name"`
+	Price            pgtype.Numeric `json:"price"`
+	Stock            int32          `json:"stock"`
+	Version          int64          `json:"version"`
+	CreatedBy        string         `json:"createdBy"`
+	CreatedDate      time.Time      `json:"createdDate"`
+	LastModifiedBy   *string        `json:"lastModifiedBy"`
+	LastModifiedDate time.Time      `json:"lastModifiedDate"`
 }
 
 type SystemConfiguration struct {

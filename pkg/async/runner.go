@@ -1,8 +1,3 @@
-// Package async runs background work that must survive the request but not the process.
-//
-// It replaces Spring's @Async executors:
-//   - Runner: unbounded "fire and forget" goroutines (≈ virtual-thread executor), tracked for graceful shutdown.
-//   - Pool:   fixed workers + bounded queue (≈ ThreadPoolTaskExecutor) for CPU-bound work.
 package async
 
 import (
@@ -14,7 +9,6 @@ import (
 	"time"
 )
 
-// Runner starts tracked goroutines. Wait blocks until all of them finish.
 type Runner struct {
 	wg     sync.WaitGroup
 	log    *slog.Logger
@@ -26,8 +20,6 @@ func NewRunner(log *slog.Logger) *Runner {
 	return &Runner{log: log, closed: make(chan struct{})}
 }
 
-// Go runs fn in a new goroutine. The context passed to fn keeps the values of ctx
-// (request id, language...) but is NOT cancelled when the HTTP request ends.
 func (r *Runner) Go(ctx context.Context, name string, fn func(ctx context.Context)) {
 	select {
 	case <-r.closed:
@@ -44,7 +36,6 @@ func (r *Runner) Go(ctx context.Context, name string, fn func(ctx context.Contex
 	}()
 }
 
-// Wait stops accepting tasks and waits for running ones until ctx is done.
 func (r *Runner) Wait(ctx context.Context) error {
 	r.once.Do(func() { close(r.closed) })
 	done := make(chan struct{})
@@ -63,7 +54,6 @@ func recoverAndLog(ctx context.Context, log *slog.Logger, name string) {
 	}
 }
 
-// Every runs fn every interval until ctx is cancelled. Useful for relays/sweepers.
 func Every(ctx context.Context, interval time.Duration, fn func(ctx context.Context)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()

@@ -1,4 +1,3 @@
-// Package postgres creates the pgx pool and runs goose migrations.
 package postgres
 
 import (
@@ -35,14 +34,12 @@ func NewPool(ctx context.Context, cfg config.DB) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// Migrate applies the embedded migrations (≈ Liquibase on startup).
 func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	return MigrateDB(ctx, sqlDB, log, "up")
 }
 
-// MigrateDB runs a goose command ("up", "down", "status", "redo", "reset", "version").
 func MigrateDB(ctx context.Context, sqlDB *sql.DB, log *slog.Logger, command string, args ...string) error {
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, mustSub())
 	if err != nil {

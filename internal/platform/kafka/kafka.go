@@ -1,5 +1,3 @@
-// Package kafka wraps franz-go: an idempotent producer, topic bootstrap and a
-// consumer loop with manual commits, per-partition parallelism, retry and dead-letter topic.
 package kafka
 
 import (
@@ -17,11 +15,8 @@ import (
 	"github.com/ntdat104/go-template/internal/config"
 )
 
-// DLTSuffix is appended to a topic name to build its dead-letter topic.
 const DLTSuffix = ".DLT"
 
-// NewProducer returns a client tuned for durability (acks=all + idempotence, the franz-go default)
-// and throughput (lz4, 10ms linger).
 func NewProducer(cfg config.Kafka) (*kgo.Client, error) {
 	cl, err := kgo.NewClient(
 		kgo.SeedBrokers(cfg.Brokers...),
@@ -36,7 +31,6 @@ func NewProducer(cfg config.Kafka) (*kgo.Client, error) {
 	return cl, nil
 }
 
-// EnsureTopics creates topics (and their DLT) if they do not exist yet.
 func EnsureTopics(ctx context.Context, cl *kgo.Client, cfg config.Kafka, topics ...string) error {
 	adm := kadm.NewClient(cl)
 	all := make([]string, 0, len(topics)*2)
@@ -58,7 +52,6 @@ func EnsureTopics(ctx context.Context, cl *kgo.Client, cfg config.Kafka, topics 
 	return nil
 }
 
-// Header returns the value of the last header named key.
 func Header(r *kgo.Record, key string) string {
 	for i := len(r.Headers) - 1; i >= 0; i-- {
 		if r.Headers[i].Key == key {
@@ -68,11 +61,8 @@ func Header(r *kgo.Record, key string) string {
 	return ""
 }
 
-// Handler processes one record. Returning an error triggers retries, then the DLT.
 type Handler func(ctx context.Context, r *kgo.Record) error
 
-// Consumer is a consumer-group member processing partitions in parallel, records of the same
-// partition sequentially (ordering per key is preserved), committing offsets only after handling.
 type Consumer struct {
 	cl       *kgo.Client
 	producer *kgo.Client
@@ -88,9 +78,9 @@ func NewConsumer(cfg config.Kafka, producer *kgo.Client, handler Handler, log *s
 		kgo.SeedBrokers(cfg.Brokers...),
 		kgo.ConsumerGroup(cfg.ConsumerGroup),
 		kgo.ConsumeTopics(topics...),
-		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), // auto.offset.reset=earliest
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 		kgo.DisableAutoCommit(),
-		// Rebalances wait until the current batch is handled and committed => no duplicate work.
+
 		kgo.BlockRebalanceOnPoll(),
 	)
 	if err != nil {
@@ -99,7 +89,6 @@ func NewConsumer(cfg config.Kafka, producer *kgo.Client, handler Handler, log *s
 	return &Consumer{cl: cl, producer: producer, handler: handler, cfg: cfg, log: log, done: make(chan struct{})}, nil
 }
 
-// Run polls until ctx is cancelled. The in-flight batch is finished and committed before returning.
 func (c *Consumer) Run(ctx context.Context) error {
 	c.started.Store(true)
 	defer close(c.done)
@@ -137,13 +126,11 @@ func (c *Consumer) Run(ctx context.Context) error {
 	}
 }
 
-// handlePartition returns the records that are done (handled or dead-lettered), in order.
-// It stops only on shutdown, at the first unfinished record, so that offset is not committed.
 func (c *Consumer) handlePartition(ctx context.Context, records []*kgo.Record) []*kgo.Record {
 	for i, r := range records {
 		if err := c.handleWithRetry(ctx, r); err != nil {
 			if ctx.Err() != nil || !c.deadLetter(ctx, r, err) {
-				return records[:i] // shutting down: leave the rest uncommitted
+				return records[:i]
 			}
 		}
 	}
@@ -185,7 +172,7 @@ func (c *Consumer) deadLetter(ctx context.Context, r *kgo.Record, cause error) b
 	c.log.ErrorContext(ctx, "kafka record exhausted retries", "topic", r.Topic, "partition", r.Partition,
 		"offset", r.Offset, "key", string(r.Key), "error", cause, "dlt", c.cfg.DeadLetterEnabled)
 	if !c.cfg.DeadLetterEnabled {
-		return true // skip, like Spring's DefaultErrorHandler without a recoverer
+		return true
 	}
 	headers := append([]kgo.RecordHeader{}, r.Headers...)
 	headers = append(headers,
@@ -195,8 +182,7 @@ func (c *Consumer) deadLetter(ctx context.Context, r *kgo.Record, cause error) b
 		kgo.RecordHeader{Key: "dlt-exception-message", Value: []byte(cause.Error())},
 	)
 	dlt := &kgo.Record{Topic: r.Topic + DLTSuffix, Key: r.Key, Value: r.Value, Headers: headers}
-	// The record must not be skipped silently: franz-go would not fetch it again until a rebalance,
-	// so keep trying until the DLT accepts it or the consumer shuts down.
+
 	backoff := c.cfg.RetryInitial
 	for {
 		pctx, cancel := context.WithTimeout(ctx, c.cfg.ProduceTimeout)
@@ -215,8 +201,6 @@ func (c *Consumer) deadLetter(ctx context.Context, r *kgo.Record, cause error) b
 	}
 }
 
-// Close waits for Run to return (or ctx to expire), then leaves the group so partitions
-// are reassigned immediately. Cancel Run's context before calling Close.
 func (c *Consumer) Close(ctx context.Context) {
 	if c.started.Load() {
 		select {
@@ -225,8 +209,7 @@ func (c *Consumer) Close(ctx context.Context) {
 			c.log.Warn("kafka consumer did not stop in time")
 		}
 	}
-	// With BlockRebalanceOnPoll, a plain Close would wait forever for AllowRebalance.
-	// Leaving the group can still block on an in-flight join, so bound it by ctx.
+
 	closed := make(chan struct{})
 	go func() { c.cl.CloseAllowingRebalance(); close(closed) }()
 	select {

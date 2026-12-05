@@ -1,4 +1,3 @@
-// Package middleware contains the HTTP middlewares of the service.
 package middleware
 
 import (
@@ -23,7 +22,6 @@ import (
 
 const HeaderRequestID = "X-Request-ID"
 
-// RequestID reads X-Request-ID (or generates one), stores it in the context and echoes it back.
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(HeaderRequestID)
@@ -35,7 +33,6 @@ func RequestID(next http.Handler) http.Handler {
 	})
 }
 
-// Locale resolves Accept-Language into the context (≈ LocaleContextHolder).
 func Locale(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tag := i18n.Match(r.Header.Get("Accept-Language"))
@@ -43,7 +40,6 @@ func Locale(next http.Handler) http.Handler {
 	})
 }
 
-// Recoverer turns panics into a 500 envelope.
 func Recoverer(rw *response.Writer) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +57,6 @@ func Recoverer(rw *response.Writer) func(http.Handler) http.Handler {
 	}
 }
 
-// MaxBody limits the request body size.
 func MaxBody(n int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +78,6 @@ var (
 	}, []string{"method", "route"})
 )
 
-// AccessLog logs one line per request and records Prometheus metrics labelled by route pattern.
 func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

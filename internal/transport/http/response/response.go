@@ -1,4 +1,3 @@
-// Package response writes the standard JSON envelope {meta, data} and maps errors to it.
 package response
 
 import (
@@ -40,7 +39,6 @@ type Body struct {
 	Data any  `json:"data,omitempty"`
 }
 
-// Writer renders envelopes. It is created once and shared by all handlers.
 type Writer struct {
 	ServiceCode string
 	Log         *slog.Logger
@@ -58,13 +56,11 @@ func (rw *Writer) meta(ctx context.Context, code apperr.Code, message string) Me
 	}
 }
 
-// OK writes 200 with data (nil data is omitted).
 func (rw *Writer) OK(w http.ResponseWriter, r *http.Request, data any) {
 	ctx := r.Context()
 	rw.write(w, r, http.StatusOK, Body{Meta: rw.meta(ctx, apperr.Success, i18n.Message(ctx, apperr.Success)), Data: data})
 }
 
-// Page writes 200 with data and meta.total.
 func (rw *Writer) Page(w http.ResponseWriter, r *http.Request, data any, total int64) {
 	ctx := r.Context()
 	m := rw.meta(ctx, apperr.Success, i18n.Message(ctx, apperr.Success))
@@ -72,7 +68,6 @@ func (rw *Writer) Page(w http.ResponseWriter, r *http.Request, data any, total i
 	rw.write(w, r, http.StatusOK, Body{Meta: m, Data: data})
 }
 
-// Error maps err to a status + envelope (≈ GlobalExceptionHandler).
 func (rw *Writer) Error(w http.ResponseWriter, r *http.Request, err error) {
 	ctx := r.Context()
 
@@ -108,7 +103,7 @@ func (rw *Writer) Error(w http.ResponseWriter, r *http.Request, err error) {
 	} else {
 		rw.Log.InfoContext(ctx, "request rejected", "code", appErr.Code, "error", err)
 	}
-	// Never leak internal error details to clients: the message comes from the catalog only.
+
 	m := rw.meta(ctx, appErr.Code, i18n.Message(ctx, appErr.Code, appErr.Args...))
 	rw.write(w, r, status, Body{Meta: m})
 }
@@ -121,10 +116,8 @@ func (rw *Writer) write(w http.ResponseWriter, r *http.Request, status int, body
 	}
 }
 
-// HandlerFunc is an http handler that returns an error instead of writing it.
 type HandlerFunc func(w http.ResponseWriter, r *http.Request) error
 
-// Handle adapts a HandlerFunc to http.HandlerFunc, rendering returned errors.
 func (rw *Writer) Handle(fn HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := fn(w, r); err != nil {

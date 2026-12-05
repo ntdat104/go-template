@@ -1,8 +1,8 @@
-// Package http wires the router: global middlewares, error handlers and routes.
 package http
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -14,7 +14,6 @@ import (
 	"github.com/ntdat104/go-template/internal/transport/http/response"
 )
 
-// RouteRegistrar is implemented by every handler group.
 type RouteRegistrar interface {
 	Routes(r chi.Router)
 }
@@ -22,14 +21,13 @@ type RouteRegistrar interface {
 type RouterConfig struct {
 	RequestTimeout time.Duration
 	MaxBodyBytes   int64
+	ActivityLog    func(http.Handler) http.Handler
 }
 
 func NewRouter(cfg RouterConfig, rw *response.Writer, groups ...RouteRegistrar) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(
-		// No chi RealIP: it trusts spoofable X-Forwarded-For headers. If you run behind a proxy,
-		// resolve the client IP from the header your proxy sets (and only from trusted hops).
 		middleware.RequestID,
 		middleware.AccessLog(rw.Log),
 		middleware.Recoverer(rw),
@@ -48,8 +46,25 @@ func NewRouter(cfg RouterConfig, rw *response.Writer, groups ...RouteRegistrar) 
 	})
 
 	r.Handle("/actuator/prometheus", promhttp.Handler())
+	routes := chi.Router(r)
+	if cfg.ActivityLog != nil {
+		routes = r.With(apiOnly(cfg.ActivityLog))
+	}
 	for _, g := range groups {
-		g.Routes(r)
+		g.Routes(routes)
 	}
 	return r
+}
+
+func apiOnly(mw func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		logged := mw(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if strings.HasPrefix(req.URL.Path, "/api/") {
+				logged.ServeHTTP(w, req)
+				return
+			}
+			next.ServeHTTP(w, req)
+		})
+	}
 }

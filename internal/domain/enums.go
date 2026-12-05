@@ -1,9 +1,7 @@
-// Package domain contains the core business types. It must not import infrastructure packages.
 package domain
 
 import "slices"
 
-// EventType is the type of a domain event exchanged through the outbox/inbox.
 type EventType string
 
 const (
@@ -16,7 +14,6 @@ func (e EventType) IsValid() bool {
 
 var eventTypes = []EventType{EventSystemConfigurationCreated}
 
-// OutboxStatus is the lifecycle of an outgoing event.
 type OutboxStatus string
 
 const (
@@ -26,7 +23,6 @@ const (
 	OutboxFailed    OutboxStatus = "FAILED"
 )
 
-// InboxStatus is the lifecycle of an incoming event.
 type InboxStatus string
 
 const (
@@ -36,7 +32,6 @@ const (
 	InboxFailed     InboxStatus = "FAILED"
 )
 
-// SessionChannel is the channel a session originates from.
 type SessionChannel string
 
 const (
@@ -46,11 +41,21 @@ const (
 	ChannelSDK    SessionChannel = "SDK"
 )
 
-// IsValid is used by the `enum` validation tag.
 func (c SessionChannel) IsValid() bool {
 	switch c {
 	case ChannelMobile, ChannelWeb, ChannelAPI, ChannelSDK:
 		return true
 	}
 	return false
+}
+
+type LockStrategy string
+
+const (
+	LockOptimistic  LockStrategy = "OPTIMISTIC"
+	LockDistributed LockStrategy = "DISTRIBUTED"
+)
+
+func (s LockStrategy) IsValid() bool {
+	return s == LockOptimistic || s == LockDistributed
 }

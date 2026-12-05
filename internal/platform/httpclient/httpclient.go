@@ -1,5 +1,3 @@
-// Package httpclient builds the shared outbound HTTP client (the Feign equivalent):
-// pooled transport, timeouts, request-id propagation and access logging.
 package httpclient
 
 import (
