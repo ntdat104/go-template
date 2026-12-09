@@ -2,7 +2,7 @@
 
 Service template in Go — a rewrite of the Spring Boot `template` project.
 
-**Stack:** Go 1.26 · chi · pgx + sqlc · goose · go-redis · franz-go (Kafka) · slog · validator · Prometheus
+**Stack:** Go 1.26 · gorilla/mux · sqlx + lib/pq · goose · go-redis/v8 · Shopify/sarama (Kafka) · logrus · viper · pkg/errors · dgrijalva/jwt-go · validator · Prometheus
 
 Why these choices, the folder layout and the Java → Go mapping are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -10,7 +10,8 @@ Why these choices, the folder layout and the Java → Go mapping are in [docs/AR
 
 - REST API with a standard `{meta, data}` envelope, business error codes and i18n messages (`Accept-Language: en|vi`)
 - Request validation with per-constraint error codes (`errcode` struct tag)
-- PostgreSQL with type-safe SQL (sqlc), embedded migrations (goose), explicit transactions with after-commit hooks
+- PostgreSQL with hand-written SQL on sqlx (`internal/repository/db`), embedded migrations (goose), explicit transactions with after-commit hooks
+- JWT (HS256) auth middleware (`pkg/jwtauth`, `middleware.Auth`), demo endpoints `POST /api/v1/auth/token` and `GET /api/v1/auth/me`
 - Transactional **outbox** → Kafka → idempotent **inbox**, with relay/sweeper, retries and dead-letter topic
 - Redis **version cache** (`pkg/versioncache`): versioned data keys, O(1) invalidation by `INCR`, per-instance single-flight, fallback to the loader when Redis fails
 - **Activity log** for every `/api/**` request and for service methods (`pkg/activitylog`)
@@ -52,16 +53,15 @@ No `make`? Every target is a one-liner in the [Makefile](Makefile), e.g. `go run
 | Lint / format | `make lint` / `make fmt` |
 | New migration | `make migrate-create name=add_users` then edit `db/migrations/*_add_users.sql` |
 | Apply / roll back / status | `make migrate-up` / `make migrate-down` / `make migrate-status` |
-| Regenerate DB code after editing `db/queries` or migrations | `make sqlc` |
 | Build binaries / image | `make build` / `make docker-build` |
 
 ## Adding a feature (example: `orders`)
 
 1. Migration: `make migrate-create name=create_orders`, write the `CREATE TABLE`.
-2. Queries: add `db/queries/orders.sql` (`-- name: GetOrder :one` ...), run `make sqlc`.
+2. Queries: add `internal/repository/db/orders.go` — a model with `db:"..."` tags and `Queries` methods using `sqlx.GetContext` / `sqlx.SelectContext` / `ExecContext`.
 3. Error codes: add constants in `internal/apperr/code.go` and messages in `internal/i18n/locales/{en,vi}.json`.
 4. Service: `internal/service/order.go` — use `store.InTx` for writes, `outbox.Enqueue` to emit events.
-5. Handler: `internal/transport/http/handler/order.go` with a `Routes(r chi.Router)` method; return errors, don't write them.
+5. Handler: `internal/transport/http/handler/order.go` with a `Routes(r *mux.Router)` method (wrap a subrouter with `middleware.Auth` to require a JWT); return errors, don't write them.
 6. Wire it in `internal/app/app.go` (`NewRouter(..., handler.NewOrder(...))`).
 7. Consuming events: `inbox.Register(domain.EventX, processor)` — processors must be idempotent.
 

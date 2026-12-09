@@ -13,8 +13,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Verify sqlc output is up to date
-        run: make sqlc && git diff --exit-code internal/repository/db
       - name: Lint
         uses: golangci/golangci-lint-action@v8
         with:

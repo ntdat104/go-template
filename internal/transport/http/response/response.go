@@ -3,11 +3,12 @@ package response
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"log/slog"
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/internal/apperr"
 	"github.com/ntdat104/go-template/internal/i18n"
@@ -41,7 +42,7 @@ type Body struct {
 
 type Writer struct {
 	ServiceCode string
-	Log         *slog.Logger
+	Log         *logrus.Entry
 }
 
 func (rw *Writer) meta(ctx context.Context, code apperr.Code, message string) Meta {
@@ -89,7 +90,7 @@ func (rw *Writer) Error(w http.ResponseWriter, r *http.Request, err error) {
 		err = apperr.Wrap(err, apperr.TooManyRequests)
 
 	case errors.Is(err, context.Canceled) && ctx.Err() != nil:
-		rw.Log.DebugContext(ctx, "client closed request", "error", err)
+		rw.Log.WithContext(ctx).WithError(err).Debug("client closed request")
 		return
 	}
 
@@ -99,9 +100,9 @@ func (rw *Writer) Error(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	status := appErr.Code.HTTPStatus()
 	if status >= http.StatusInternalServerError {
-		rw.Log.ErrorContext(ctx, "request failed", "code", appErr.Code, "error", err)
+		rw.Log.WithContext(ctx).WithField("code", appErr.Code).WithError(err).Error("request failed")
 	} else {
-		rw.Log.InfoContext(ctx, "request rejected", "code", appErr.Code, "error", err)
+		rw.Log.WithContext(ctx).WithField("code", appErr.Code).WithError(err).Info("request rejected")
 	}
 
 	m := rw.meta(ctx, appErr.Code, i18n.Message(ctx, appErr.Code, appErr.Args...))
@@ -112,7 +113,7 @@ func (rw *Writer) write(w http.ResponseWriter, r *http.Request, status int, body
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		rw.Log.WarnContext(r.Context(), "write response failed", "error", err)
+		rw.Log.WithContext(r.Context()).WithError(err).Warn("write response failed")
 	}
 }
 

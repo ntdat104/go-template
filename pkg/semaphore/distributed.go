@@ -2,14 +2,13 @@ package semaphore
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"math/rand/v2"
 	"strconv"
 	"sync"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/go-redis/redis/v8"
+	"github.com/pkg/errors"
 
 	"github.com/ntdat104/go-template/pkg/idgen"
 )
@@ -56,7 +55,7 @@ func (s *Distributed) Acquire(ctx context.Context) (func(), error) {
 		select {
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return nil, errors.Join(ErrNotAcquired, ctx.Err())
+				return nil, errors.Wrap(ErrNotAcquired, ctx.Err().Error())
 			}
 			return nil, ctx.Err()
 		case <-time.After(wait):
@@ -82,7 +81,7 @@ func (s *Distributed) tryAcquire(ctx context.Context, token string) (bool, error
 		}
 		_, err = tx.TxPipelined(ctx, func(p redis.Pipeliner) error {
 			p.ZRemRangeByScore(ctx, s.key, "-inf", strconv.FormatInt(nowMs, 10))
-			p.ZAdd(ctx, s.key, redis.Z{Score: float64(nowMs + s.lease.Milliseconds()), Member: token})
+			p.ZAdd(ctx, s.key, &redis.Z{Score: float64(nowMs + s.lease.Milliseconds()), Member: token})
 			p.PExpire(ctx, s.key, s.lease)
 			return nil
 		})
@@ -93,7 +92,7 @@ func (s *Distributed) tryAcquire(ctx context.Context, token string) (bool, error
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("semaphore %s: acquire: %w", s.key, err)
+		return false, errors.Wrapf(err, "semaphore %s: acquire", s.key)
 	}
 	return acquired, nil
 }

@@ -3,53 +3,50 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"fmt"
-	"log/slog"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/jmoiron/sqlx"
+	_ "github.com/lib/pq"
+	"github.com/pkg/errors"
 	"github.com/pressly/goose/v3"
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/internal/config"
 )
 
-func NewPool(ctx context.Context, cfg config.DB) (*pgxpool.Pool, error) {
-	pc, err := pgxpool.ParseConfig(cfg.DSN())
-	if err != nil {
-		return nil, fmt.Errorf("postgres: parse config: %w", err)
-	}
-	pc.MaxConns = cfg.MaxConns
-	pc.MinConns = cfg.MinConns
-	pc.MaxConnLifetime = cfg.MaxConnLifetime
-	pc.MaxConnIdleTime = cfg.MaxConnIdleTime
+const DriverName = "postgres"
 
-	pool, err := pgxpool.NewWithConfig(ctx, pc)
+func Open(ctx context.Context, cfg config.DB) (*sqlx.DB, error) {
+	db, err := sqlx.Open(DriverName, cfg.DSN())
 	if err != nil {
-		return nil, fmt.Errorf("postgres: connect: %w", err)
+		return nil, errors.Wrap(err, "postgres: open")
 	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("postgres: ping: %w", err)
+	db.SetMaxOpenConns(cfg.MaxConns)
+	db.SetMaxIdleConns(cfg.MinConns)
+	db.SetConnMaxLifetime(cfg.MaxConnLifetime)
+	db.SetConnMaxIdleTime(cfg.MaxConnIdleTime)
+
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, errors.Wrap(err, "postgres: ping")
 	}
-	return pool, nil
+	return db, nil
 }
 
-func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer sqlDB.Close()
-	return MigrateDB(ctx, sqlDB, log, "up")
+func Migrate(ctx context.Context, db *sqlx.DB, log *logrus.Entry) error {
+	return MigrateDB(ctx, db.DB, log, "up")
 }
 
-func MigrateDB(ctx context.Context, sqlDB *sql.DB, log *slog.Logger, command string, args ...string) error {
+func MigrateDB(ctx context.Context, sqlDB *sql.DB, log *logrus.Entry, command string, args ...string) error {
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, mustSub())
 	if err != nil {
-		return fmt.Errorf("migrate: %w", err)
+		return errors.Wrap(err, "migrate")
 	}
+	log = log.WithContext(ctx)
 	switch command {
 	case "up":
 		res, err := provider.Up(ctx)
 		for _, r := range res {
-			log.InfoContext(ctx, "migration applied", "source", r.Source.Path, "duration", r.Duration)
+			log.WithFields(logrus.Fields{"source": r.Source.Path, "duration": r.Duration}).Info("migration applied")
 		}
 		return err
 	case "down":
@@ -67,14 +64,16 @@ func MigrateDB(ctx context.Context, sqlDB *sql.DB, log *slog.Logger, command str
 	case "status":
 		statuses, err := provider.Status(ctx)
 		for _, s := range statuses {
-			log.InfoContext(ctx, "migration", "version", s.Source.Version, "path", s.Source.Path, "state", s.State, "applied_at", s.AppliedAt)
+			log.WithFields(logrus.Fields{
+				"version": s.Source.Version, "path": s.Source.Path, "state": s.State, "applied_at": s.AppliedAt,
+			}).Info("migration")
 		}
 		return err
 	case "version":
 		v, err := provider.GetDBVersion(ctx)
-		log.InfoContext(ctx, "db version", "version", v)
+		log.WithField("version", v).Info("db version")
 		return err
 	default:
-		return fmt.Errorf("migrate: unknown command %q (args %v)", command, args)
+		return errors.Errorf("migrate: unknown command %q (args %v)", command, args)
 	}
 }

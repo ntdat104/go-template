@@ -2,12 +2,11 @@ package service
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"log/slog"
+	"encoding/json"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/internal/apperr"
 	"github.com/ntdat104/go-template/internal/domain"
@@ -22,24 +21,24 @@ type ProductService struct {
 	store    *repository.Store
 	locks    *redislock.Client
 	activity *activitylog.Logger
-	log      *slog.Logger
+	log      *logrus.Entry
 }
 
-func NewProductService(store *repository.Store, locks *redislock.Client, activity *activitylog.Logger, log *slog.Logger) *ProductService {
+func NewProductService(store *repository.Store, locks *redislock.Client, activity *activitylog.Logger, log *logrus.Entry) *ProductService {
 	return &ProductService{store: store, locks: locks, activity: activity, log: log}
 }
 
 type CreateProductInput struct {
-	Code  string         `json:"code"`
-	Name  string         `json:"name"`
-	Price pgtype.Numeric `json:"price"`
-	Stock int32          `json:"stock"`
+	Code  string      `json:"code"`
+	Name  string      `json:"name"`
+	Price json.Number `json:"price"`
+	Stock int32       `json:"stock"`
 }
 
 type UpdateProductInput struct {
-	Name    string         `json:"name"`
-	Price   pgtype.Numeric `json:"price"`
-	Version int64          `json:"version"`
+	Name    string      `json:"name"`
+	Price   json.Number `json:"price"`
+	Version int64       `json:"version"`
 }
 
 type PlaceOrderInput struct {
@@ -59,7 +58,7 @@ func (s *ProductService) Create(ctx context.Context, in CreateProductInput) (db.
 		err := s.store.InTx(ctx, func(ctx context.Context, tx *repository.Tx) error {
 			exists, err := tx.ExistsProductByCode(ctx, in.Code)
 			if err != nil {
-				return fmt.Errorf("check product %s: %w", in.Code, err)
+				return errors.Wrapf(err, "check product %s", in.Code)
 			}
 			if exists {
 				return apperr.New(apperr.ProductAlreadyExists, in.Code)
@@ -71,7 +70,7 @@ func (s *ProductService) Create(ctx context.Context, in CreateProductInput) (db.
 				return apperr.Wrap(err, apperr.ProductAlreadyExists, in.Code)
 			}
 			if err != nil {
-				return fmt.Errorf("create product %s: %w", in.Code, err)
+				return errors.Wrapf(err, "create product %s", in.Code)
 			}
 			return nil
 		})
@@ -89,7 +88,7 @@ func findByCode(ctx context.Context, q *db.Queries, code string) (db.Product, er
 		return p, apperr.Wrap(err, apperr.ProductNotFound, code)
 	}
 	if err != nil {
-		return p, fmt.Errorf("get product %s: %w", code, err)
+		return p, errors.Wrapf(err, "get product %s", code)
 	}
 	return p, nil
 }
@@ -187,7 +186,8 @@ func isConcurrentModification(err error) bool {
 
 func (s *ProductService) logRetry(ctx context.Context, code string) retry.OnRetry {
 	return func(attempt int, wait time.Duration, err error) {
-		s.log.DebugContext(ctx, "[OPTIMISTIC_RETRY] version conflict, retrying",
-			"code", code, "retry", attempt, "wait_ms", wait.Milliseconds(), "error", err)
+		s.log.WithContext(ctx).WithFields(logrus.Fields{
+			"code": code, "retry": attempt, "wait_ms": wait.Milliseconds(),
+		}).WithError(err).Debug("[OPTIMISTIC_RETRY] version conflict, retrying")
 	}
 }

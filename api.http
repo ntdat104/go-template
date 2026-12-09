@@ -368,3 +368,17 @@ Content-Type: application/json
 {
   "quantity": 100000
 }
+
+### JWT: cấp token demo (cần JWT_DEMO_ISSUER_ENABLED=true)
+# @name token
+POST {{host}}/api/v1/auth/token
+Content-Type: application/json
+
+{
+  "username": "dat",
+  "roles": ["admin"]
+}
+
+### JWT: route được bảo vệ
+GET {{host}}/api/v1/auth/me
+Authorization: Bearer {{token.response.body.data.accessToken}}

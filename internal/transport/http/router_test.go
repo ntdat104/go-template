@@ -1,44 +1,51 @@
 package http_test
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/mux"
 
 	"github.com/ntdat104/go-template/internal/apperr"
+	"github.com/ntdat104/go-template/internal/platform/logger"
 	httptransport "github.com/ntdat104/go-template/internal/transport/http"
 	"github.com/ntdat104/go-template/internal/transport/http/handler"
 	"github.com/ntdat104/go-template/internal/transport/http/response"
 	"github.com/ntdat104/go-template/pkg/async"
+	"github.com/ntdat104/go-template/pkg/jwtauth"
 )
 
-type routes func(r chi.Router)
+type routes func(r *mux.Router)
 
-func (f routes) Routes(r chi.Router) { f(r) }
+func (f routes) Routes(r *mux.Router) { f(r) }
 
 func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := logger.Discard()
 	rw := &response.Writer{ServiceCode: "template", Log: log}
 	runner := async.NewRunner(log)
 	pool := async.NewPool(1, 1, log)
 	t.Cleanup(func() { _ = pool.Shutdown(t.Context()) })
+	tokens, err := jwtauth.New([]byte(strings.Repeat("k", 32)), "template", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := httptransport.NewRouter(httptransport.RouterConfig{RequestTimeout: time.Second, MaxBodyBytes: 1 << 10}, rw,
 		handler.NewTest(rw, runner, pool, log),
 		handler.NewLock(rw, nil),
 		handler.NewCache(rw, nil),
-		routes(func(r chi.Router) {
-			r.Get("/panic", func(http.ResponseWriter, *http.Request) { panic("boom") })
-			r.Get("/internal", rw.Handle(func(http.ResponseWriter, *http.Request) error {
+		handler.NewAuth(rw, tokens, true),
+		routes(func(r *mux.Router) {
+			r.HandleFunc("/panic", func(http.ResponseWriter, *http.Request) { panic("boom") }).Methods(http.MethodGet)
+			r.HandleFunc("/internal", rw.Handle(func(http.ResponseWriter, *http.Request) error {
 				return io.ErrUnexpectedEOF
-			}))
+			})).Methods(http.MethodGet)
 		}),
 	)
 	srv := httptest.NewServer(h)
@@ -169,5 +176,65 @@ func TestBurstRejectsUnknownStrategy(t *testing.T) {
 	status, body, _ := do(t, srv, "POST", "/api/v1/lock/products/SKU/burst?strategy=PESSIMISTIC", "en", "")
 	if status != 400 || body.Meta.Code != apperr.InvalidPathVariable {
 		t.Fatalf("got %d %d", status, body.Meta.Code)
+	}
+}
+
+func doAuth(t *testing.T, srv *httptest.Server, method, path, token, body string) (int, response.Body) {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader(body))
+	req.Header.Set("Accept-Language", "en")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var b response.Body
+	if err := json.NewDecoder(resp.Body).Decode(&b); err != nil {
+		t.Fatalf("%s %s: decode: %v", method, path, err)
+	}
+	return resp.StatusCode, b
+}
+
+func TestJWTAuth(t *testing.T) {
+	srv := newServer(t)
+	if status, body := doAuth(t, srv, "GET", "/api/v1/auth/me", "", ""); status != 401 || body.Meta.Code != apperr.Unauthorized {
+		t.Fatalf("no token: got %d %d", status, body.Meta.Code)
+	}
+	if status, _ := doAuth(t, srv, "GET", "/api/v1/auth/me", "not-a-jwt", ""); status != 401 {
+		t.Fatalf("bad token: got %d", status)
+	}
+	status, body := doAuth(t, srv, "POST", "/api/v1/auth/token", "", `{"username":"dat","roles":["admin"]}`)
+	if status != 200 {
+		t.Fatalf("issue: got %d %+v", status, body.Meta)
+	}
+	token, _ := body.Data.(map[string]any)["accessToken"].(string)
+	status, body = doAuth(t, srv, "GET", "/api/v1/auth/me", token, "")
+	if status != 200 || body.Data.(map[string]any)["subject"] != "dat" {
+		t.Fatalf("me: got %d %+v", status, body)
+	}
+}
+
+func TestGzip(t *testing.T) {
+	srv := newServer(t)
+	req, _ := http.NewRequestWithContext(t.Context(), "GET", srv.URL+"/api/v1/test/7", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := srv.Client().Transport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("Content-Encoding = %q", resp.Header.Get("Content-Encoding"))
+	}
+	zr, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b response.Body
+	if err := json.NewDecoder(zr).Decode(&b); err != nil || b.Meta.Code != apperr.Success {
+		t.Fatalf("decode: %v %+v", err, b.Meta)
 	}
 }

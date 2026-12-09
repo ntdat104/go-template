@@ -5,7 +5,6 @@ SHELL := /bin/bash
 APP        ?= template
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOLANGCI   ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
-SQLC_IMAGE ?= sqlc/sqlc:1.31.1
 # The race detector needs cgo (a C compiler); enable it only when one is available.
 RACE       ?= $(shell command -v gcc >/dev/null 2>&1 && echo "-race")
 
@@ -48,10 +47,6 @@ tidy: ## go mod tidy
 	go mod tidy
 
 ## ---------- database ----------
-.PHONY: sqlc
-sqlc: ## Generate type-safe query code from db/queries (docker)
-	docker run --rm -u $$(id -u):$$(id -g) -v $(CURDIR):/src -w /src $(SQLC_IMAGE) generate
-
 .PHONY: migrate-create
 migrate-create: ## Create a migration: make migrate-create name=add_users
 	@test -n "$(name)" || (echo "usage: make migrate-create name=<name>" && exit 1)

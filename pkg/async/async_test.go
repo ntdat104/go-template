@@ -4,13 +4,20 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log/slog"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sirupsen/logrus"
 )
 
-var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
+var discard = newDiscard()
+
+func newDiscard() *logrus.Entry {
+	l := logrus.New()
+	l.SetOutput(io.Discard)
+	return logrus.NewEntry(l)
+}
 
 func TestRunnerWaitsForTasks(t *testing.T) {
 	r := NewRunner(discard)

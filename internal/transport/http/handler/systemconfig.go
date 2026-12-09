@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/mux"
 
 	"github.com/ntdat104/go-template/internal/client/randomuser"
 	"github.com/ntdat104/go-template/internal/i18n"
@@ -25,10 +25,10 @@ func NewSystemConfig(rw *response.Writer, svc *service.SystemConfigService, ru *
 	return &SystemConfig{rw: rw, svc: svc, randomUser: ru}
 }
 
-func (h *SystemConfig) Routes(r chi.Router) {
-	r.Get("/api/v1/system/config", h.rw.Handle(h.list))
-	r.Post("/api/v1/system/config", h.rw.Handle(h.create))
-	r.Get("/api/v1/randomuser/generate", h.rw.Handle(h.generateUser))
+func (h *SystemConfig) Routes(r *mux.Router) {
+	r.HandleFunc("/api/v1/system/config", h.rw.Handle(h.list)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v1/system/config", h.rw.Handle(h.create)).Methods(http.MethodPost)
+	r.HandleFunc("/api/v1/randomuser/generate", h.rw.Handle(h.generateUser)).Methods(http.MethodGet)
 }
 
 type AuditResponse struct {

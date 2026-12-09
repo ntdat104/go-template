@@ -1,10 +1,11 @@
 package httpclient
 
 import (
-	"log/slog"
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/internal/config"
 	"github.com/ntdat104/go-template/pkg/requestctx"
@@ -12,7 +13,7 @@ import (
 
 const HeaderRequestID = "X-Request-ID"
 
-func New(cfg config.Client, log *slog.Logger) *http.Client {
+func New(cfg config.Client, log *logrus.Entry) *http.Client {
 	transport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: cfg.ConnectTimeout, KeepAlive: 30 * time.Second}).DialContext,
@@ -31,7 +32,7 @@ func New(cfg config.Client, log *slog.Logger) *http.Client {
 
 type loggingTransport struct {
 	next http.RoundTripper
-	log  *slog.Logger
+	log  *logrus.Entry
 }
 
 func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -42,11 +43,13 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 	start := time.Now()
 	resp, err := t.next.RoundTrip(req)
-	attrs := []any{"method", req.Method, "url", req.URL.Redacted(), "duration_ms", time.Since(start).Milliseconds()}
+	entry := t.log.WithContext(ctx).WithFields(logrus.Fields{
+		"method": req.Method, "url": req.URL.Redacted(), "duration_ms": time.Since(start).Milliseconds(),
+	})
 	if err != nil {
-		t.log.WarnContext(ctx, "outbound http failed", append(attrs, "error", err)...)
+		entry.WithError(err).Warn("outbound http failed")
 		return nil, err
 	}
-	t.log.DebugContext(ctx, "outbound http", append(attrs, "status", resp.StatusCode)...)
+	entry.WithField("status", resp.StatusCode).Debug("outbound http")
 	return resp, nil
 }

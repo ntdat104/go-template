@@ -24,7 +24,7 @@ Khi cần auth theo consumer (key-auth/JWT), rate limit theo consumer hoặc nhi
 ```
 Client ──► Nginx :80 ──► app :8080
            │              │
-           │ X-Request-ID │ middleware.RequestID → context → slog
+           │ X-Request-ID │ middleware.RequestID → context → logrus
            │ (sinh nếu    │ trả lại X-Request-ID trong response
            │  thiếu)      │
 ```

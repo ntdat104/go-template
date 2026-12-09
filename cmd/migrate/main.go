@@ -2,12 +2,11 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"log/slog"
 	"os"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jmoiron/sqlx"
+	"github.com/pkg/errors"
 	"github.com/pressly/goose/v3"
 
 	"github.com/ntdat104/go-template/internal/config"
@@ -24,11 +23,11 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: migrate up|down|redo|reset|status|version|create <name>")
+		return errors.New("usage: migrate up|down|redo|reset|status|version|create <name>")
 	}
 	if args[0] == "create" {
 		if len(args) < 2 {
-			return fmt.Errorf("usage: migrate create <name>")
+			return errors.New("usage: migrate create <name>")
 		}
 		goose.SetSequential(true)
 		return goose.Create(nil, "db/migrations", args[1], "sql")
@@ -39,12 +38,11 @@ func run(args []string) error {
 		return err
 	}
 	log := logger.New("info", "text", cfg.App.Name, cfg.App.Env)
-	slog.SetDefault(log)
 
-	sqlDB, err := sql.Open("pgx", cfg.DB.DSN())
+	db, err := sqlx.Open(postgres.DriverName, cfg.DB.DSN())
 	if err != nil {
 		return err
 	}
-	defer sqlDB.Close()
-	return postgres.MigrateDB(context.Background(), sqlDB, log, args[0], args[1:]...)
+	defer db.Close()
+	return postgres.MigrateDB(context.Background(), db.DB, log, args[0], args[1:]...)
 }

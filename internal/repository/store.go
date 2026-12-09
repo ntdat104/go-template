@@ -2,26 +2,25 @@ package repository
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"database/sql"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
+	"github.com/pkg/errors"
 
 	"github.com/ntdat104/go-template/internal/repository/db"
 )
 
 type Store struct {
-	pool *pgxpool.Pool
+	db *sqlx.DB
 	*db.Queries
 }
 
-func NewStore(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool, Queries: db.New(pool)}
+func NewStore(sqlDB *sqlx.DB) *Store {
+	return &Store{db: sqlDB, Queries: db.New(sqlDB)}
 }
 
-func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
 type Tx struct {
 	*db.Queries
@@ -31,19 +30,19 @@ type Tx struct {
 func (t *Tx) AfterCommit(fn func()) { t.afterCommit = append(t.afterCommit, fn) }
 
 func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) (err error) {
-	pgTx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	sqlTx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
+		return errors.Wrap(err, "begin tx")
 	}
-	tx := &Tx{Queries: s.WithTx(pgTx)}
+	tx := &Tx{Queries: s.WithTx(sqlTx)}
 	defer func() {
 		if p := recover(); p != nil {
-			_ = pgTx.Rollback(context.WithoutCancel(ctx))
+			_ = sqlTx.Rollback()
 			panic(p)
 		}
 		if err != nil {
-			if rbErr := pgTx.Rollback(context.WithoutCancel(ctx)); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
-				err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
+			if rbErr := sqlTx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
+				err = errors.WithMessagef(err, "rollback: %v", rbErr)
 			}
 		}
 	}()
@@ -51,8 +50,8 @@ func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx *Tx) e
 	if err = fn(ctx, tx); err != nil {
 		return err
 	}
-	if err = pgTx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit tx: %w", err)
+	if err = sqlTx.Commit(); err != nil {
+		return errors.Wrap(err, "commit tx")
 	}
 	for _, hook := range tx.afterCommit {
 		hook()
@@ -60,11 +59,11 @@ func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx *Tx) e
 	return nil
 }
 
-func IsNoRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
+func IsNoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
 const uniqueViolation = "23505"
 
 func IsUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation
+	var pqErr *pq.Error
+	return errors.As(err, &pqErr) && pqErr.Code == uniqueViolation
 }

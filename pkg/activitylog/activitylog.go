@@ -6,16 +6,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"runtime"
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/gorilla/mux"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 
+	"github.com/ntdat104/go-template/pkg/httpx"
 	"github.com/ntdat104/go-template/pkg/requestctx"
 	"github.com/ntdat104/go-template/pkg/timeutil"
 )
@@ -35,13 +36,13 @@ const (
 type MessageFunc func(ctx context.Context, success bool) string
 
 type Logger struct {
-	log            *slog.Logger
+	log            *logrus.Entry
 	serviceName    string
 	serviceVersion string
 	message        MessageFunc
 }
 
-func New(log *slog.Logger, serviceName, serviceVersion string, message MessageFunc) *Logger {
+func New(log *logrus.Entry, serviceName, serviceVersion string, message MessageFunc) *Logger {
 	if message == nil {
 		message = func(_ context.Context, success bool) string {
 			if success {
@@ -82,9 +83,9 @@ func (l *Logger) Middleware(next http.Handler) http.Handler {
 		req["datetime"] = start.In(timeutil.Zone()).Format(javaDateLayout)
 		req["request_body"] = requestBody(r, body)
 		req["headers"] = headers(r)
-		l.log.InfoContext(ctx, "API LOG REQUEST: "+toJSON(req))
+		l.log.WithContext(ctx).Info("API LOG REQUEST: " + toJSON(req))
 
-		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+		ww := httpx.WrapResponseWriter(w)
 		captured := &limitedBuffer{limit: maxLoggedBody}
 		ww.Tee(captured)
 
@@ -129,12 +130,12 @@ func (l *Logger) logResponse(ctx context.Context, r *http.Request, start time.Ti
 	if status >= http.StatusBadRequest {
 		resp["errors"] = errMsg
 		resp["message"] = l.message(ctx, false)
-		l.log.ErrorContext(ctx, "API LOG RESPONSE ERROR: "+toJSON(resp))
+		l.log.WithContext(ctx).Error("API LOG RESPONSE ERROR: " + toJSON(resp))
 		return
 	}
 	resp["response_body"] = respBody
 	resp["message"] = l.message(ctx, true)
-	l.log.InfoContext(ctx, "API LOG RESPONSE SUCCESS: "+toJSON(resp))
+	l.log.WithContext(ctx).Info("API LOG RESPONSE SUCCESS: " + toJSON(resp))
 }
 
 func Call[T any](ctx context.Context, l *Logger, method string, args any, fn func(ctx context.Context) (T, error)) (T, error) {
@@ -166,7 +167,7 @@ func call[T any](ctx context.Context, l *Logger, codeFile, method string, args a
 		if rec == nil {
 			return
 		}
-		l.finishMethod(ctx, e, start, nil, fmt.Errorf("panic: %v", rec))
+		l.finishMethod(ctx, e, start, nil, errors.Errorf("panic: %v", rec))
 		panic(rec)
 	}()
 	out, err := fn(ctx)
@@ -184,13 +185,13 @@ func (l *Logger) finishMethod(ctx context.Context, e entry, start time.Time, out
 		e["errors"] = err.Error()
 		e["status"] = StatusError
 		e["message"] = l.message(ctx, false)
-		l.log.ErrorContext(ctx, "METHOD LOG ERROR: "+toJSON(e))
+		l.log.WithContext(ctx).Error("METHOD LOG ERROR: " + toJSON(e))
 		return
 	}
 	e["response_body"] = out
 	e["status"] = StatusSuccess
 	e["message"] = l.message(ctx, true)
-	l.log.InfoContext(ctx, "METHOD LOG SUCCESS: "+toJSON(e))
+	l.log.WithContext(ctx).Info("METHOD LOG SUCCESS: " + toJSON(e))
 }
 
 func toJSON(v any) (out string) {
@@ -214,8 +215,8 @@ func nullable(s string) any {
 }
 
 func routeOf(r *http.Request) string {
-	if rc := chi.RouteContext(r.Context()); rc != nil {
-		if p := rc.RoutePattern(); p != "" {
+	if route := mux.CurrentRoute(r); route != nil {
+		if p, err := route.GetPathTemplate(); err == nil && p != "" {
 			return r.Method + " " + p
 		}
 	}
@@ -291,12 +292,8 @@ func requestBody(r *http.Request, body []byte) string {
 		return toJSON(string(body))
 	}
 	params := map[string]string{}
-	if rc := chi.RouteContext(r.Context()); rc != nil {
-		for i, k := range rc.URLParams.Keys {
-			if k != "*" && i < len(rc.URLParams.Values) {
-				params[k] = rc.URLParams.Values[i]
-			}
-		}
+	for k, v := range mux.Vars(r) {
+		params[k] = v
 	}
 	if len(params) == 1 {
 		for _, v := range params {

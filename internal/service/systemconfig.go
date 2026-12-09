@@ -2,7 +2,8 @@ package service
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/pkg/errors"
 
 	"github.com/ntdat104/go-template/internal/domain"
 	"github.com/ntdat104/go-template/internal/messaging/outbox"
@@ -40,7 +41,7 @@ func (s *SystemConfigService) Create(ctx context.Context, in CreateSystemConfigI
 			Actor: domain.SystemActor,
 		})
 		if err != nil {
-			return fmt.Errorf("create system configuration: %w", err)
+			return errors.Wrap(err, "create system configuration")
 		}
 		_, err = s.outbox.Enqueue(ctx, tx, outbox.Event{
 			AggregateCode: created.Code,

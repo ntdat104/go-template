@@ -3,10 +3,10 @@ package service
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/go-redis/redis/v8"
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/internal/repository/db"
 	"github.com/ntdat104/go-template/pkg/semaphore"
@@ -17,10 +17,10 @@ type SemaphoreService struct {
 	tradeLimit *semaphore.Distributed
 	tradeBlock *semaphore.Distributed
 	rdb        redis.UniversalClient
-	log        *slog.Logger
+	log        *logrus.Entry
 }
 
-func NewSemaphoreService(rdb redis.UniversalClient, log *slog.Logger) *SemaphoreService {
+func NewSemaphoreService(rdb redis.UniversalClient, log *logrus.Entry) *SemaphoreService {
 	return &SemaphoreService{
 		local:      semaphore.NewLocal(3),
 		tradeLimit: semaphore.NewDistributed(rdb, "semaphore:trade-order-limit", 10),
@@ -69,7 +69,7 @@ func (s *SemaphoreService) ProcessOrderWithFallback(ctx context.Context, orderID
 
 func (s *SemaphoreService) SendNotification(ctx context.Context, userID string) error {
 	_, err := semaphore.Do(ctx, s.local, func(ctx context.Context) (struct{}, error) {
-		s.log.InfoContext(ctx, "Đã gửi thông báo", "user_id", userID)
+		s.log.WithContext(ctx).WithField("user_id", userID).Info("Đã gửi thông báo")
 		return struct{}{}, nil
 	})
 	return err
@@ -92,9 +92,9 @@ func (s *SemaphoreService) PlaceOrderBlocking(ctx context.Context, orderID strin
 	})
 }
 
-func DemoInboxProcessor(log *slog.Logger) func(ctx context.Context, ev db.InboxEvent) error {
+func DemoInboxProcessor(log *logrus.Entry) func(ctx context.Context, ev db.InboxEvent) error {
 	return func(ctx context.Context, ev db.InboxEvent) error {
-		log.InfoContext(ctx, "processing inbox event", "code", ev.Code, "aggregate_code", ev.AggregateCode)
+		log.WithContext(ctx).WithFields(logrus.Fields{"code": ev.Code, "aggregate_code": ev.AggregateCode}).Info("processing inbox event")
 		return sleep(ctx, 3*time.Second)
 	}
 }

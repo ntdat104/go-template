@@ -2,9 +2,9 @@ package redis
 
 import (
 	"context"
-	"fmt"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/go-redis/redis/v8"
+	"github.com/pkg/errors"
 
 	"github.com/ntdat104/go-template/internal/config"
 )
@@ -21,7 +21,7 @@ func New(ctx context.Context, cfg config.Redis) (*redis.Client, error) {
 	})
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		_ = rdb.Close()
-		return nil, fmt.Errorf("redis: ping %s: %w", cfg.Addr(), err)
+		return nil, errors.Wrapf(err, "redis: ping %s", cfg.Addr())
 	}
 	return rdb, nil
 }

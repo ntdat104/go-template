@@ -31,8 +31,6 @@ linters:
   exclusions:
     generated: lax
     presets: [comments, std-error-handling]
-    paths:
-      - internal/repository/db
     rules:
       - path: _test\.go
         linters: [gosec, unparam, contextcheck]

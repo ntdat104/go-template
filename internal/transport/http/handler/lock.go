@@ -8,8 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/gorilla/mux"
 
 	"github.com/ntdat104/go-template/internal/apperr"
 	"github.com/ntdat104/go-template/internal/domain"
@@ -33,14 +32,14 @@ func NewLock(rw *response.Writer, products *service.ProductService) *Lock {
 	return &Lock{rw: rw, products: products}
 }
 
-func (h *Lock) Routes(r chi.Router) {
-	r.Post("/api/v1/lock/products", h.rw.Handle(h.create))
-	r.Get("/api/v1/lock/products/{code}", h.rw.Handle(h.get))
-	r.Put("/api/v1/lock/products/{code}", h.rw.Handle(h.update))
-	r.Post("/api/v1/lock/products/{code}/optimistic/purchase", h.rw.Handle(h.purchaseOptimistic))
-	r.Post("/api/v1/lock/products/{code}/distributed/purchase", h.rw.Handle(h.purchaseDistributed))
-	r.Post("/api/v1/lock/products/{code}/burst", h.rw.Handle(h.burst))
-	r.Post("/api/v1/lock/orders", h.rw.Handle(h.placeOrder))
+func (h *Lock) Routes(r *mux.Router) {
+	r.HandleFunc("/api/v1/lock/products", h.rw.Handle(h.create)).Methods(http.MethodPost)
+	r.HandleFunc("/api/v1/lock/products/{code}", h.rw.Handle(h.get)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v1/lock/products/{code}", h.rw.Handle(h.update)).Methods(http.MethodPut)
+	r.HandleFunc("/api/v1/lock/products/{code}/optimistic/purchase", h.rw.Handle(h.purchaseOptimistic)).Methods(http.MethodPost)
+	r.HandleFunc("/api/v1/lock/products/{code}/distributed/purchase", h.rw.Handle(h.purchaseDistributed)).Methods(http.MethodPost)
+	r.HandleFunc("/api/v1/lock/products/{code}/burst", h.rw.Handle(h.burst)).Methods(http.MethodPost)
+	r.HandleFunc("/api/v1/lock/orders", h.rw.Handle(h.placeOrder)).Methods(http.MethodPost)
 }
 
 type CreateProductRequest struct {
@@ -71,12 +70,12 @@ type PlaceOrderRequest struct {
 }
 
 type ProductResponse struct {
-	ID      int64          `json:"id"`
-	Code    string         `json:"code"`
-	Name    string         `json:"name"`
-	Price   pgtype.Numeric `json:"price"`
-	Stock   int32          `json:"stock"`
-	Version int64          `json:"version"`
+	ID      int64       `json:"id"`
+	Code    string      `json:"code"`
+	Name    string      `json:"name"`
+	Price   json.Number `json:"price"`
+	Stock   int32       `json:"stock"`
+	Version int64       `json:"version"`
 	AuditResponse
 }
 
@@ -99,14 +98,6 @@ func toProductResponse(r *http.Request, p db.Product) ProductResponse {
 	}
 }
 
-func toNumeric(n *json.Number) (pgtype.Numeric, error) {
-	var out pgtype.Numeric
-	if err := out.Scan(n.String()); err != nil {
-		return out, apperr.Wrap(err, apperr.ProductPriceInvalid)
-	}
-	return out, nil
-}
-
 func (h *Lock) respond(w http.ResponseWriter, r *http.Request, p db.Product, err error) error {
 	if err != nil {
 		return err
@@ -120,16 +111,12 @@ func (h *Lock) create(w http.ResponseWriter, r *http.Request) error {
 	if err := bind.JSON(r, &req); err != nil {
 		return err
 	}
-	price, err := toNumeric(req.Price)
-	if err != nil {
-		return err
-	}
-	p, err := h.products.Create(r.Context(), service.CreateProductInput{Code: req.Code, Name: req.Name, Price: price, Stock: *req.Stock})
+	p, err := h.products.Create(r.Context(), service.CreateProductInput{Code: req.Code, Name: req.Name, Price: *req.Price, Stock: *req.Stock})
 	return h.respond(w, r, p, err)
 }
 
 func (h *Lock) get(w http.ResponseWriter, r *http.Request) error {
-	p, err := h.products.GetByCode(r.Context(), chi.URLParam(r, "code"))
+	p, err := h.products.GetByCode(r.Context(), mux.Vars(r)["code"])
 	return h.respond(w, r, p, err)
 }
 
@@ -138,11 +125,7 @@ func (h *Lock) update(w http.ResponseWriter, r *http.Request) error {
 	if err := bind.JSON(r, &req); err != nil {
 		return err
 	}
-	price, err := toNumeric(req.Price)
-	if err != nil {
-		return err
-	}
-	p, err := h.products.Update(r.Context(), chi.URLParam(r, "code"), service.UpdateProductInput{Name: req.Name, Price: price, Version: *req.Version})
+	p, err := h.products.Update(r.Context(), mux.Vars(r)["code"], service.UpdateProductInput{Name: req.Name, Price: *req.Price, Version: *req.Version})
 	return h.respond(w, r, p, err)
 }
 
@@ -151,7 +134,7 @@ func (h *Lock) purchaseOptimistic(w http.ResponseWriter, r *http.Request) error 
 	if err := bind.JSON(r, &req); err != nil {
 		return err
 	}
-	p, err := h.products.PurchaseWithOptimisticLock(r.Context(), chi.URLParam(r, "code"), *req.Quantity)
+	p, err := h.products.PurchaseWithOptimisticLock(r.Context(), mux.Vars(r)["code"], *req.Quantity)
 	return h.respond(w, r, p, err)
 }
 
@@ -160,7 +143,7 @@ func (h *Lock) purchaseDistributed(w http.ResponseWriter, r *http.Request) error
 	if err := bind.JSON(r, &req); err != nil {
 		return err
 	}
-	p, err := h.products.PurchaseWithDistributedLock(r.Context(), chi.URLParam(r, "code"), *req.Quantity)
+	p, err := h.products.PurchaseWithDistributedLock(r.Context(), mux.Vars(r)["code"], *req.Quantity)
 	return h.respond(w, r, p, err)
 }
 
@@ -177,7 +160,7 @@ func (h *Lock) placeOrder(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Lock) burst(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	code := chi.URLParam(r, "code")
+	code := mux.Vars(r)["code"]
 	strategy := domain.LockStrategy(bind.QueryString(r, "strategy", string(domain.LockOptimistic)))
 	if !strategy.IsValid() {
 		return apperr.New(apperr.InvalidPathVariable, "strategy")

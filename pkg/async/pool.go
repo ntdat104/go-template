@@ -2,9 +2,10 @@ package async
 
 import (
 	"context"
-	"errors"
-	"log/slog"
 	"sync"
+
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 )
 
 var ErrQueueFull = errors.New("async pool: queue is full")
@@ -20,12 +21,12 @@ type task struct {
 type Pool struct {
 	queue  chan task
 	wg     sync.WaitGroup
-	log    *slog.Logger
+	log    *logrus.Entry
 	mu     sync.RWMutex
 	closed bool
 }
 
-func NewPool(workers, queueSize int, log *slog.Logger) *Pool {
+func NewPool(workers, queueSize int, log *logrus.Entry) *Pool {
 	if workers < 1 {
 		workers = 1
 	}

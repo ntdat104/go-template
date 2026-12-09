@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/mux"
 
 	"github.com/ntdat104/go-template/internal/apperr"
 	"github.com/ntdat104/go-template/internal/service"
@@ -23,14 +23,14 @@ func NewCache(rw *response.Writer, users *service.UserCacheService) *Cache {
 	return &Cache{rw: rw, users: users}
 }
 
-func (h *Cache) Routes(r chi.Router) {
-	r.Get("/api/v1/redis/profiles", h.rw.Handle(h.getUserProfile))
-	r.Put("/api/v1/redis/profiles", h.rw.Handle(h.updateUserProfile))
-	r.Get("/api/v1/redis/settings", h.rw.Handle(h.getGlobalSettings))
-	r.Get("/api/v1/redis/settings/{key}", h.rw.Handle(h.getGlobalSetting))
-	r.Put("/api/v1/redis/settings/{key}", h.rw.Handle(h.updateGlobalSetting))
-	r.Get("/api/v1/redis/{id}", h.rw.Handle(h.getUser))
-	r.Delete("/api/v1/redis/{id}", h.rw.Handle(h.evictUser))
+func (h *Cache) Routes(r *mux.Router) {
+	r.HandleFunc("/api/v1/redis/profiles", h.rw.Handle(h.getUserProfile)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v1/redis/profiles", h.rw.Handle(h.updateUserProfile)).Methods(http.MethodPut)
+	r.HandleFunc("/api/v1/redis/settings", h.rw.Handle(h.getGlobalSettings)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v1/redis/settings/{key}", h.rw.Handle(h.getGlobalSetting)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v1/redis/settings/{key}", h.rw.Handle(h.updateGlobalSetting)).Methods(http.MethodPut)
+	r.HandleFunc("/api/v1/redis/{id}", h.rw.Handle(h.getUser)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v1/redis/{id}", h.rw.Handle(h.evictUser)).Methods(http.MethodDelete)
 }
 
 type UserReference struct {
@@ -50,7 +50,7 @@ type UpdateUserProfileRequest struct {
 
 func (h *Cache) getUser(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
-	v, err := h.users.GetUserByID(r.Context(), chi.URLParam(r, "id"))
+	v, err := h.users.GetUserByID(r.Context(), mux.Vars(r)["id"])
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func (h *Cache) getUser(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Cache) evictUser(w http.ResponseWriter, r *http.Request) error {
-	id := chi.URLParam(r, "id")
+	id := mux.Vars(r)["id"]
 	if err := h.users.UpdateUser(r.Context(), id, "Updated Name"); err != nil {
 		return err
 	}
@@ -125,7 +125,7 @@ func (h *Cache) getGlobalSettings(w http.ResponseWriter, r *http.Request) error 
 }
 
 func (h *Cache) getGlobalSetting(w http.ResponseWriter, r *http.Request) error {
-	v, err := h.users.GetGlobalSetting(r.Context(), chi.URLParam(r, "key"))
+	v, err := h.users.GetGlobalSetting(r.Context(), mux.Vars(r)["key"])
 	if err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func (h *Cache) updateGlobalSetting(w http.ResponseWriter, r *http.Request) erro
 		return apperr.New(apperr.MissingRequestParam, "value")
 	}
 	value := r.URL.Query().Get("value")
-	if err := h.users.UpdateGlobalSetting(r.Context(), chi.URLParam(r, "key"), value); err != nil {
+	if err := h.users.UpdateGlobalSetting(r.Context(), mux.Vars(r)["key"], value); err != nil {
 		return err
 	}
 	h.rw.OK(w, r, "Đã tăng version cache global cho setting")

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/mux"
 
 	"github.com/ntdat104/go-template/internal/service"
 	"github.com/ntdat104/go-template/internal/transport/http/bind"
@@ -25,17 +25,16 @@ func NewSemaphore(rw *response.Writer, svc *service.SemaphoreService) *Semaphore
 	return &Semaphore{rw: rw, svc: svc}
 }
 
-func (h *Semaphore) Routes(r chi.Router) {
-	r.Route("/api/v1/semaphore", func(r chi.Router) {
-		r.Get("/local/burst", h.rw.Handle(h.localBurst))
-		r.Get("/local/fallback/{orderId}", h.rw.Handle(h.single(h.svc.ProcessOrderWithFallback)))
-		r.Get("/local/notify/{userId}", h.rw.Handle(h.notify))
-		r.Get("/local/{orderId}", h.rw.Handle(h.single(h.svc.ProcessOrder)))
-		r.Get("/distributed/burst", h.rw.Handle(h.distributedBurst))
-		r.Get("/distributed/blocking/burst", h.rw.Handle(h.distributedBlockingBurst))
-		r.Get("/distributed/blocking/{orderId}", h.rw.Handle(h.single(h.svc.PlaceOrderBlocking)))
-		r.Get("/distributed/{orderId}", h.rw.Handle(h.single(h.svc.PlaceOrder)))
-	})
+func (h *Semaphore) Routes(r *mux.Router) {
+	s := r.PathPrefix("/api/v1/semaphore").Subrouter()
+	s.HandleFunc("/local/burst", h.rw.Handle(h.localBurst)).Methods(http.MethodGet)
+	s.HandleFunc("/local/fallback/{orderId}", h.rw.Handle(h.single(h.svc.ProcessOrderWithFallback))).Methods(http.MethodGet)
+	s.HandleFunc("/local/notify/{userId}", h.rw.Handle(h.notify)).Methods(http.MethodGet)
+	s.HandleFunc("/local/{orderId}", h.rw.Handle(h.single(h.svc.ProcessOrder))).Methods(http.MethodGet)
+	s.HandleFunc("/distributed/burst", h.rw.Handle(h.distributedBurst)).Methods(http.MethodGet)
+	s.HandleFunc("/distributed/blocking/burst", h.rw.Handle(h.distributedBlockingBurst)).Methods(http.MethodGet)
+	s.HandleFunc("/distributed/blocking/{orderId}", h.rw.Handle(h.single(h.svc.PlaceOrderBlocking))).Methods(http.MethodGet)
+	s.HandleFunc("/distributed/{orderId}", h.rw.Handle(h.single(h.svc.PlaceOrder))).Methods(http.MethodGet)
 }
 
 func describe(result string, start time.Time) map[string]any {
@@ -45,7 +44,7 @@ func describe(result string, start time.Time) map[string]any {
 func (h *Semaphore) single(fn func(context.Context, string) (string, error)) response.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		start := time.Now()
-		res, err := fn(r.Context(), chi.URLParam(r, "orderId"))
+		res, err := fn(r.Context(), mux.Vars(r)["orderId"])
 		if err != nil {
 			return err
 		}
@@ -56,7 +55,7 @@ func (h *Semaphore) single(fn func(context.Context, string) (string, error)) res
 
 func (h *Semaphore) notify(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
-	id := chi.URLParam(r, "userId")
+	id := mux.Vars(r)["userId"]
 	if err := h.svc.SendNotification(r.Context(), id); err != nil {
 		return err
 	}

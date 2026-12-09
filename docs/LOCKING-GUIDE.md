@@ -19,7 +19,7 @@ Distributed lock **không** thay thế được ràng buộc ở DB: Redis failo
 | Thành phần | Vị trí | Vai trò |
 |---|---|---|
 | Migration `products` | `db/migrations/00004_products.sql` | Cột `version BIGINT NOT NULL DEFAULT 0`, `UNIQUE (code)`, `CHECK (stock >= 0)` |
-| Query có version guard | `db/queries/products.sql` (`UpdateProductStock`, `UpdateProductDetails`) | `UPDATE ... SET version = version + 1 WHERE id = @id AND version = @version RETURNING *`; 0 dòng (`pgx.ErrNoRows`) = xung đột |
+| Query có version guard | `internal/repository/db/products.go` (`UpdateProductStock`, `UpdateProductDetails`) | `UPDATE ... SET version = version + 1 WHERE id = @id AND version = @version RETURNING *`; 0 dòng (`sql.ErrNoRows`) = xung đột |
 | `pkg/retry` | `retry.Do` / `retry.DoValue` | Retry có backoff: `MaxRetries`, `Delay`, `Jitter`, `Multiplier`, `MaxDelay` (tham số giống Spring `@Retryable`) |
 | `domain.OptimisticLockRetry` | `internal/domain/constants.go` | Cấu hình dùng chung: 5 lần, 20ms, x2, jitter 10ms, tối đa 200ms |
 | `pkg/redislock` | `redislock.Client`, `redislock.Do[T]` | Lock Redis: `SET lock:{key} token NX PX lease`, watchdog gia hạn lease mỗi `lease/3` khi đang giữ, nhả bằng WATCH/GET/MULTI/DEL (chỉ chủ sở hữu token mới xoá được). **Không dùng Lua** |
@@ -60,7 +60,7 @@ Thứ tự tương đương bản Java: activity log ngoài cùng → version ca
 ## 4. Quy tắc khi thêm mới
 
 1. Bảng có cập nhật đồng thời thì luôn có cột `version BIGINT NOT NULL DEFAULT 0`, và mọi query `UPDATE` đều `WHERE id = @id AND version = @version` + `version = version + 1` + `RETURNING *`.
-2. `pgx.ErrNoRows` từ query có version guard nghĩa là xung đột: trả `apperr.ConcurrentModification`, không trả 404.
+2. `sql.ErrNoRows` từ query có version guard nghĩa là xung đột: trả `apperr.ConcurrentModification`, không trả 404.
 3. Chỉ retry xung đột version (`isConcurrentModification`). Lỗi nghiệp vụ (hết hàng `4000050`, không tồn tại `4040006`...) không được retry.
 4. Cập nhật từ form người dùng: so `version` trong request với bản ghi, lệch thì trả 409, **không** retry.
 5. Key lock phải theo từng bản ghi (`product:{code}`), không lock cả bảng. Thêm resource mới vào `internal/domain/constants.go`.

@@ -3,11 +3,11 @@ package handler
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"runtime"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/mux"
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/internal/apperr"
 	"github.com/ntdat104/go-template/internal/domain"
@@ -20,22 +20,22 @@ type Test struct {
 	rw     *response.Writer
 	runner *async.Runner
 	pool   *async.Pool
-	log    *slog.Logger
+	log    *logrus.Entry
 }
 
-func NewTest(rw *response.Writer, runner *async.Runner, pool *async.Pool, log *slog.Logger) *Test {
+func NewTest(rw *response.Writer, runner *async.Runner, pool *async.Pool, log *logrus.Entry) *Test {
 	return &Test{rw: rw, runner: runner, pool: pool, log: log}
 }
 
-func (h *Test) Routes(r chi.Router) {
-	r.Get("/api/v1/test/request-param", h.rw.Handle(h.requestParam))
-	r.Get("/api/v1/test/{id}", h.rw.Handle(h.pathVariable))
-	r.Get("/api/v1/test", h.rw.Handle(h.businessError))
-	r.Post("/api/v2/test", h.rw.Handle(h.validateBody))
+func (h *Test) Routes(r *mux.Router) {
+	r.HandleFunc("/api/v1/test/request-param", h.rw.Handle(h.requestParam)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v1/test/{id}", h.rw.Handle(h.pathVariable)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v1/test", h.rw.Handle(h.businessError)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v2/test", h.rw.Handle(h.validateBody)).Methods(http.MethodPost)
 
-	r.Get("/api/v1/thread", h.rw.Handle(h.thread))
-	r.Get("/api/v1/thread/virtual", h.rw.Handle(h.asyncGoroutine))
-	r.Get("/api/v1/thread/platform", h.rw.Handle(h.asyncPool))
+	r.HandleFunc("/api/v1/thread", h.rw.Handle(h.thread)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v1/thread/virtual", h.rw.Handle(h.asyncGoroutine)).Methods(http.MethodGet)
+	r.HandleFunc("/api/v1/thread/platform", h.rw.Handle(h.asyncPool)).Methods(http.MethodGet)
 }
 
 func (h *Test) requestParam(w http.ResponseWriter, r *http.Request) error {
@@ -65,7 +65,7 @@ func (h *Test) pathVariable(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Test) businessError(_ http.ResponseWriter, r *http.Request) error {
-	h.log.InfoContext(r.Context(), "Hello tôi là nguyễn Tiến Đạt")
+	h.log.WithContext(r.Context()).Info("Hello tôi là nguyễn Tiến Đạt")
 	return apperr.New(apperr.EmailRequired)
 }
 
@@ -93,7 +93,7 @@ func (h *Test) thread(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Test) asyncGoroutine(w http.ResponseWriter, r *http.Request) error {
 	h.runner.Go(r.Context(), "demo.io-task", func(ctx context.Context) {
-		h.log.InfoContext(ctx, "running io-bound task on a goroutine")
+		h.log.WithContext(ctx).Info("running io-bound task on a goroutine")
 	})
 	h.rw.OK(w, r, nil)
 	return nil
@@ -101,7 +101,7 @@ func (h *Test) asyncGoroutine(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Test) asyncPool(w http.ResponseWriter, r *http.Request) error {
 	err := h.pool.Submit(r.Context(), "demo.cpu-task", func(ctx context.Context) {
-		h.log.InfoContext(ctx, "running cpu-bound task on the worker pool")
+		h.log.WithContext(ctx).Info("running cpu-bound task on the worker pool")
 	})
 	if err != nil {
 		return apperr.Wrap(err, apperr.TooManyRequests)

@@ -4,14 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
+	"github.com/go-redis/redis/v8"
+	"github.com/sirupsen/logrus"
 )
 
 func setup(t *testing.T, opts ...Option) (*miniredis.Miniredis, *Client) {
@@ -19,7 +19,9 @@ func setup(t *testing.T, opts ...Option) (*miniredis.Miniredis, *Client) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { _ = rdb.Close() })
-	return mr, New(rdb, slog.New(slog.NewTextHandler(io.Discard, nil)), opts...)
+	l := logrus.New()
+	l.SetOutput(io.Discard)
+	return mr, New(rdb, logrus.NewEntry(l), opts...)
 }
 
 func TestMutualExclusion(t *testing.T) {

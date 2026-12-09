@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/mux"
 )
 
 type Check struct {
@@ -27,10 +27,10 @@ func NewHealth(checks, readiness []Check) *Health {
 
 func (h *Health) Drain() { h.draining.Store(true) }
 
-func (h *Health) Routes(r chi.Router) {
-	r.Get("/actuator/health", h.serve(func() []Check { return h.checks }, false))
-	r.Get("/actuator/health/liveness", h.serve(func() []Check { return nil }, false))
-	r.Get("/actuator/health/readiness", h.serve(func() []Check { return h.readiness }, true))
+func (h *Health) Routes(r *mux.Router) {
+	r.HandleFunc("/actuator/health", h.serve(func() []Check { return h.checks }, false)).Methods(http.MethodGet)
+	r.HandleFunc("/actuator/health/liveness", h.serve(func() []Check { return nil }, false)).Methods(http.MethodGet)
+	r.HandleFunc("/actuator/health/readiness", h.serve(func() []Check { return h.readiness }, true)).Methods(http.MethodGet)
 }
 
 type component struct {

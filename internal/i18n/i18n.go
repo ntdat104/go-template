@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pkg/errors"
 	"golang.org/x/text/language"
 
 	"github.com/ntdat104/go-template/internal/apperr"
@@ -32,11 +33,11 @@ func mustLoad() map[string]map[string]string {
 		base, _ := tag.Base()
 		raw, err := localesFS.ReadFile(path.Join("locales", base.String()+".json"))
 		if err != nil {
-			panic(fmt.Errorf("i18n: load %s: %w", base, err))
+			panic(errors.Wrapf(err, "i18n: load %s", base))
 		}
 		m := map[string]string{}
 		if err := json.Unmarshal(raw, &m); err != nil {
-			panic(fmt.Errorf("i18n: parse %s: %w", base, err))
+			panic(errors.Wrapf(err, "i18n: parse %s", base))
 		}
 		out[base.String()] = m
 	}

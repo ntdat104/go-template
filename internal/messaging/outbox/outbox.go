@@ -3,13 +3,14 @@ package outbox
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"log/slog"
 
-	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/Shopify/sarama"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/internal/config"
 	"github.com/ntdat104/go-template/internal/domain"
+	"github.com/ntdat104/go-template/internal/platform/kafka"
 	"github.com/ntdat104/go-template/internal/repository"
 	"github.com/ntdat104/go-template/internal/repository/db"
 	"github.com/ntdat104/go-template/pkg/async"
@@ -34,17 +35,16 @@ type Event struct {
 
 type Service struct {
 	store    *repository.Store
-	producer *kgo.Client
+	producer *kafka.Producer
 	runner   *async.Runner
-	kafka    config.Kafka
-	relay    config.Relay
-	log      *slog.Logger
+	relayCfg config.Relay
+	log      *logrus.Entry
 }
 
-func NewService(store *repository.Store, producer *kgo.Client, runner *async.Runner,
-	kafkaCfg config.Kafka, relayCfg config.Relay, log *slog.Logger,
+func NewService(store *repository.Store, producer *kafka.Producer, runner *async.Runner,
+	relayCfg config.Relay, log *logrus.Entry,
 ) *Service {
-	return &Service{store: store, producer: producer, runner: runner, kafka: kafkaCfg, relay: relayCfg, log: log}
+	return &Service{store: store, producer: producer, runner: runner, relayCfg: relayCfg, log: log}
 }
 
 func (s *Service) Enqueue(ctx context.Context, tx *repository.Tx, e Event) (db.OutboxEvent, error) {
@@ -67,7 +67,7 @@ func (s *Service) Enqueue(ctx context.Context, tx *repository.Tx, e Event) (db.O
 		Actor:         domain.SystemActor,
 	})
 	if err != nil {
-		return db.OutboxEvent{}, fmt.Errorf("outbox: insert: %w", err)
+		return db.OutboxEvent{}, errors.Wrap(err, "outbox: insert")
 	}
 	tx.AfterCommit(func() {
 		s.runner.Go(ctx, "outbox.publish", func(ctx context.Context) { s.publishNow(ctx, row.Code) })
@@ -81,22 +81,22 @@ func (s *Service) publishNow(ctx context.Context, code string) {
 		return
 	}
 	if err != nil {
-		s.log.ErrorContext(ctx, "outbox: claim failed", "code", code, "error", err)
+		s.log.WithContext(ctx).WithField("code", code).WithError(err).Error("outbox: claim failed")
 		return
 	}
 	s.publish(ctx, ev)
 }
 
 func (s *Service) RunRelay(ctx context.Context) {
-	async.Every(ctx, s.relay.Interval, func(ctx context.Context) {
+	async.Every(ctx, s.relayCfg.Interval, func(ctx context.Context) {
 		events, err := s.store.ClaimOutboxBatch(ctx, db.ClaimOutboxBatchParams{
-			StaleSeconds: s.relay.StaleAfter.Seconds(),
-			MaxAttempts:  s.relay.MaxAttempts,
-			BatchSize:    s.relay.BatchSize,
+			StaleSeconds: s.relayCfg.StaleAfter.Seconds(),
+			MaxAttempts:  s.relayCfg.MaxAttempts,
+			BatchSize:    s.relayCfg.BatchSize,
 		})
 		if err != nil {
 			if ctx.Err() == nil {
-				s.log.ErrorContext(ctx, "outbox relay: claim batch failed", "error", err)
+				s.log.WithContext(ctx).WithError(err).Error("outbox relay: claim batch failed")
 			}
 			return
 		}
@@ -104,40 +104,38 @@ func (s *Service) RunRelay(ctx context.Context) {
 			s.publish(requestctx.WithRequestID(ctx, ev.RequestID), ev)
 		}
 		if len(events) > 0 {
-			s.log.InfoContext(ctx, "outbox relay: republished events", "count", len(events))
+			s.log.WithContext(ctx).WithField("count", len(events)).Info("outbox relay: republished events")
 		}
 	})
 }
 
 func (s *Service) publish(ctx context.Context, ev db.OutboxEvent) {
-	record := &kgo.Record{
+	msg := &sarama.ProducerMessage{
 		Topic: ev.Topic,
-		Key:   []byte(ev.Code),
-		Value: ev.Payload,
-		Headers: []kgo.RecordHeader{
-			{Key: HeaderRequestID, Value: []byte(ev.RequestID)},
-			{Key: HeaderEventType, Value: []byte(ev.EventType)},
-			{Key: HeaderAggregateCode, Value: []byte(ev.AggregateCode)},
-			{Key: HeaderAggregateType, Value: []byte(ev.AggregateType)},
+		Key:   sarama.StringEncoder(ev.Code),
+		Value: sarama.ByteEncoder(ev.Payload),
+		Headers: []sarama.RecordHeader{
+			{Key: []byte(HeaderRequestID), Value: []byte(ev.RequestID)},
+			{Key: []byte(HeaderEventType), Value: []byte(ev.EventType)},
+			{Key: []byte(HeaderAggregateCode), Value: []byte(ev.AggregateCode)},
+			{Key: []byte(HeaderAggregateType), Value: []byte(ev.AggregateType)},
 		},
 	}
-	pctx, cancel := context.WithTimeout(ctx, s.kafka.ProduceTimeout)
-	err := s.producer.ProduceSync(pctx, record).FirstErr()
-	cancel()
+	err := s.producer.Send(ctx, msg)
 
 	if err != nil {
-		s.log.ErrorContext(ctx, "outbox: publish failed", "code", ev.Code, "attempt", ev.Attempts, "error", err)
+		s.log.WithContext(ctx).WithFields(logrus.Fields{"code": ev.Code, "attempt": ev.Attempts}).WithError(err).Error("outbox: publish failed")
 		msg := err.Error()
 		if mErr := s.store.MarkOutboxFailed(ctx, db.MarkOutboxFailedParams{Code: ev.Code, LastError: &msg}); mErr != nil {
-			s.log.ErrorContext(ctx, "outbox: mark failed", "code", ev.Code, "error", mErr)
+			s.log.WithContext(ctx).WithField("code", ev.Code).WithError(mErr).Error("outbox: mark failed")
 		}
 		return
 	}
 	if err := s.store.MarkOutboxPublished(ctx, ev.Code); err != nil {
-		s.log.ErrorContext(ctx, "outbox: mark published", "code", ev.Code, "error", err)
+		s.log.WithContext(ctx).WithField("code", ev.Code).WithError(err).Error("outbox: mark published")
 		return
 	}
-	s.log.DebugContext(ctx, "outbox: published", "code", ev.Code, "topic", ev.Topic)
+	s.log.WithContext(ctx).WithFields(logrus.Fields{"code": ev.Code, "topic": ev.Topic}).Debug("outbox: published")
 }
 
 func toJSON(v any) (json.RawMessage, error) {
@@ -155,7 +153,7 @@ func toJSON(v any) (json.RawMessage, error) {
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return nil, fmt.Errorf("outbox: marshal payload: %w", err)
+		return nil, errors.Wrap(err, "outbox: marshal payload")
 	}
 	return b, nil
 }

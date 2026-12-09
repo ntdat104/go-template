@@ -1,51 +1,56 @@
 package logger
 
 import (
-	"context"
 	"io"
-	"log/slog"
 	"os"
 	"strings"
+
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/pkg/requestctx"
 )
 
-func New(level, format, service, env string) *slog.Logger {
+func New(level, format, service, env string) *logrus.Entry {
 	return NewWithWriter(os.Stdout, level, format, service, env)
 }
 
-func NewWithWriter(w io.Writer, level, format, service, env string) *slog.Logger {
-	opts := &slog.HandlerOptions{Level: parseLevel(level), AddSource: false}
-	var h slog.Handler
+func NewWithWriter(w io.Writer, level, format, service, env string) *logrus.Entry {
+	l := logrus.New()
+	l.SetOutput(w)
+	l.SetLevel(parseLevel(level))
 	if strings.EqualFold(format, "text") {
-		h = slog.NewTextHandler(w, opts)
+		l.SetFormatter(&logrus.TextFormatter{FullTimestamp: true})
 	} else {
-		h = slog.NewJSONHandler(w, opts)
+		l.SetFormatter(&logrus.JSONFormatter{})
 	}
-	return slog.New(contextHandler{h}).With("service", service, "env", env)
+	l.AddHook(requestIDHook{})
+	return l.WithFields(logrus.Fields{"service": service, "env": env})
 }
 
-func parseLevel(s string) slog.Level {
-	var l slog.Level
-	if err := l.UnmarshalText([]byte(s)); err != nil {
-		return slog.LevelInfo
+func Discard() *logrus.Entry {
+	l := logrus.New()
+	l.SetOutput(io.Discard)
+	return logrus.NewEntry(l)
+}
+
+func parseLevel(s string) logrus.Level {
+	l, err := logrus.ParseLevel(s)
+	if err != nil {
+		return logrus.InfoLevel
 	}
 	return l
 }
 
-type contextHandler struct{ slog.Handler }
+type requestIDHook struct{}
 
-func (h contextHandler) Handle(ctx context.Context, r slog.Record) error {
-	if id := requestctx.RequestID(ctx); id != "" {
-		r.AddAttrs(slog.String("request_id", id))
+func (requestIDHook) Levels() []logrus.Level { return logrus.AllLevels }
+
+func (requestIDHook) Fire(e *logrus.Entry) error {
+	if e.Context == nil {
+		return nil
 	}
-	return h.Handler.Handle(ctx, r)
-}
-
-func (h contextHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return contextHandler{h.Handler.WithAttrs(attrs)}
-}
-
-func (h contextHandler) WithGroup(name string) slog.Handler {
-	return contextHandler{h.Handler.WithGroup(name)}
+	if id := requestctx.RequestID(e.Context); id != "" {
+		e.Data["request_id"] = id
+	}
+	return nil
 }

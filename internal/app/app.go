@@ -2,18 +2,19 @@ package app
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"log/slog"
+	"crypto/rand"
+	"io"
+	stdlog "log"
 	"net"
 	"net/http"
 	"runtime"
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-	goredis "github.com/redis/go-redis/v9"
-	"github.com/twmb/franz-go/pkg/kgo"
+	goredis "github.com/go-redis/redis/v8"
+	"github.com/jmoiron/sqlx"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/ntdat104/go-template/internal/apperr"
@@ -34,6 +35,7 @@ import (
 	"github.com/ntdat104/go-template/internal/transport/http/response"
 	"github.com/ntdat104/go-template/pkg/activitylog"
 	"github.com/ntdat104/go-template/pkg/async"
+	"github.com/ntdat104/go-template/pkg/jwtauth"
 	"github.com/ntdat104/go-template/pkg/redislock"
 	"github.com/ntdat104/go-template/pkg/timeutil"
 	"github.com/ntdat104/go-template/pkg/versioncache"
@@ -41,11 +43,11 @@ import (
 
 type App struct {
 	cfg *config.Config
-	log *slog.Logger
+	log *logrus.Entry
 
-	pool     *pgxpool.Pool
+	db       *sqlx.DB
 	rdb      *goredis.Client
-	producer *kgo.Client
+	producer *kafka.Producer
 	consumer *kafka.Consumer
 	runner   *async.Runner
 	workers  *async.Pool
@@ -53,9 +55,10 @@ type App struct {
 	inbox    *inbox.Service
 	health   *handler.Health
 	server   *http.Server
+	errorLog *io.PipeWriter
 }
 
-func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *App, err error) {
+func New(ctx context.Context, cfg *config.Config, log *logrus.Entry) (_ *App, err error) {
 	a := &App{cfg: cfg, log: log}
 	defer func() {
 		if err != nil {
@@ -64,14 +67,14 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *App, err
 	}()
 
 	if err = timeutil.SetZone(cfg.App.TimeZone); err != nil {
-		return nil, fmt.Errorf("time zone: %w", err)
+		return nil, errors.Wrap(err, "time zone")
 	}
 
-	if a.pool, err = postgres.NewPool(ctx, cfg.DB); err != nil {
+	if a.db, err = postgres.Open(ctx, cfg.DB); err != nil {
 		return nil, err
 	}
 	if cfg.DB.MigrateOnStart {
-		if err = postgres.Migrate(ctx, a.pool, log); err != nil {
+		if err = postgres.Migrate(ctx, a.db, log); err != nil {
 			return nil, err
 		}
 	}
@@ -81,11 +84,11 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *App, err
 	if a.producer, err = kafka.NewProducer(cfg.Kafka); err != nil {
 		return nil, err
 	}
-	if err = kafka.EnsureTopics(ctx, a.producer, cfg.Kafka, domain.TopicTemplateEvents); err != nil {
+	if err = kafka.EnsureTopics(cfg.Kafka, domain.TopicTemplateEvents); err != nil {
 		return nil, err
 	}
 
-	store := repository.NewStore(a.pool)
+	store := repository.NewStore(a.db)
 	a.runner = async.NewRunner(log)
 	workers := cfg.Worker.PoolSize
 	if workers <= 0 {
@@ -93,7 +96,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *App, err
 	}
 	a.workers = async.NewPool(workers, cfg.Worker.QueueSize, log)
 
-	a.outbox = outbox.NewService(store, a.producer, a.runner, cfg.Kafka, cfg.Outbox, log)
+	a.outbox = outbox.NewService(store, a.producer, a.runner, cfg.Outbox, log)
 	a.inbox = inbox.NewService(store, a.runner, cfg.Inbox, log)
 	a.inbox.Register(domain.EventSystemConfigurationCreated, service.DemoInboxProcessor(log))
 	if cfg.Kafka.ConsumerEnabled {
@@ -103,6 +106,11 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *App, err
 	}
 
 	ru, err := randomuser.New(httpclient.New(cfg.Client, log), cfg.Client.RandomUserURL)
+	if err != nil {
+		return nil, err
+	}
+
+	tokens, err := newTokenManager(cfg.JWT, log)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +141,10 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *App, err
 		handler.NewSystemConfig(rw, service.NewSystemConfigService(store, a.outbox), ru),
 		handler.NewSemaphore(rw, service.NewSemaphoreService(a.rdb, log)),
 		handler.NewLock(rw, service.NewProductService(store, locks, activity, log)),
+		handler.NewAuth(rw, tokens, cfg.JWT.DemoIssuerEnabled),
 	)
+
+	a.errorLog = log.WriterLevel(logrus.WarnLevel)
 
 	a.server = &http.Server{
 		Addr:              ":" + strconv.Itoa(cfg.HTTP.Port),
@@ -142,9 +153,22 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *App, err
 		ReadTimeout:       cfg.HTTP.ReadTimeout,
 		WriteTimeout:      cfg.HTTP.WriteTimeout,
 		IdleTimeout:       cfg.HTTP.IdleTimeout,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		ErrorLog:          stdlog.New(a.errorLog, "", 0),
 	}
 	return a, nil
+}
+
+func newTokenManager(cfg config.JWT, log *logrus.Entry) (*jwtauth.Manager, error) {
+	secret := []byte(cfg.Secret)
+	if len(secret) == 0 {
+		secret = make([]byte, 32)
+		if _, err := rand.Read(secret); err != nil {
+			return nil, errors.Wrap(err, "jwt: generate secret")
+		}
+		log.Warn("JWT_SECRET is not set: using a random secret, tokens will not survive a restart")
+	}
+	tokens, err := jwtauth.New(secret, cfg.Issuer, cfg.TTL)
+	return tokens, errors.Wrap(err, "jwt")
 }
 
 func (a *App) redisPing(ctx context.Context) error { return a.rdb.Ping(ctx).Err() }
@@ -153,7 +177,7 @@ func (a *App) Run(ctx context.Context) error {
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", a.server.Addr)
 	if err != nil {
-		return fmt.Errorf("listen %s: %w", a.server.Addr, err)
+		return errors.Wrapf(err, "listen %s", a.server.Addr)
 	}
 
 	bgCtx, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
@@ -162,7 +186,7 @@ func (a *App) Run(ctx context.Context) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		if err := a.server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("http server: %w", err)
+			return errors.Wrap(err, "http server")
 		}
 		return nil
 	})
@@ -184,15 +208,15 @@ func (a *App) Run(ctx context.Context) error {
 func (a *App) shutdown(parent context.Context, stopBackground context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), a.cfg.HTTP.ShutdownTimeout)
 	defer cancel()
-	a.log.InfoContext(ctx, "shutting down")
+	a.log.WithContext(ctx).Info("shutting down")
 
 	a.health.Drain()
 	if d := a.cfg.HTTP.ShutdownDelay; d > 0 {
-		a.log.Info("waiting for load balancers to drain", "delay", d)
+		a.log.WithField("delay", d.String()).Info("waiting for load balancers to drain")
 		time.Sleep(d)
 	}
 	if err := a.server.Shutdown(ctx); err != nil {
-		a.log.Error("http shutdown", "error", err)
+		a.log.WithError(err).Error("http shutdown")
 	}
 
 	stopBackground()
@@ -200,13 +224,10 @@ func (a *App) shutdown(parent context.Context, stopBackground context.CancelFunc
 		a.consumer.Close(ctx)
 	}
 	if err := a.runner.Wait(ctx); err != nil {
-		a.log.Error("async tasks did not finish in time", "error", err)
+		a.log.WithError(err).Error("async tasks did not finish in time")
 	}
 	if err := a.workers.Shutdown(ctx); err != nil {
-		a.log.Error("worker pool did not finish in time", "error", err)
-	}
-	if err := a.producer.Flush(ctx); err != nil {
-		a.log.Error("kafka flush", "error", err)
+		a.log.WithError(err).Error("worker pool did not finish in time")
 	}
 	a.closeClients()
 	a.log.Info("shutdown complete")
@@ -214,13 +235,18 @@ func (a *App) shutdown(parent context.Context, stopBackground context.CancelFunc
 
 func (a *App) closeClients() {
 	if a.producer != nil {
-		a.producer.Close()
+		if err := a.producer.Close(); err != nil {
+			a.log.WithError(err).Error("kafka producer close")
+		}
 	}
 	if a.rdb != nil {
 		_ = a.rdb.Close()
 	}
-	if a.pool != nil {
-		a.pool.Close()
+	if a.db != nil {
+		_ = a.db.Close()
+	}
+	if a.errorLog != nil {
+		_ = a.errorLog.Close()
 	}
 }
 
@@ -235,6 +261,6 @@ func (a *App) logStartup() {
 		}
 	}
 	port := a.cfg.HTTP.Port
-	a.log.Info(fmt.Sprintf("Application '%s' is running! Local: http://localhost:%d External: http://%s:%d Profile: %s",
-		a.cfg.App.Name, port, host, port, a.cfg.App.Env))
+	a.log.Infof("Application '%s' is running! Local: http://localhost:%d External: http://%s:%d Profile: %s",
+		a.cfg.App.Name, port, host, port, a.cfg.App.Env)
 }

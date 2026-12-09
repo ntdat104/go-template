@@ -2,9 +2,9 @@ package semaphore
 
 import (
 	"context"
-	"errors"
 	"sync"
 
+	"github.com/pkg/errors"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -19,7 +19,7 @@ func NewLocal(permits int) *Local {
 func (l *Local) Acquire(ctx context.Context) (func(), error) {
 	if err := l.sem.Acquire(ctx, 1); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, errors.Join(ErrNotAcquired, err)
+			return nil, errors.Wrap(ErrNotAcquired, err.Error())
 		}
 		return nil, err
 	}

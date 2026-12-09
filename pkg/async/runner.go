@@ -2,28 +2,29 @@ package async
 
 import (
 	"context"
-	"fmt"
-	"log/slog"
 	"runtime/debug"
 	"sync"
 	"time"
+
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 )
 
 type Runner struct {
 	wg     sync.WaitGroup
-	log    *slog.Logger
+	log    *logrus.Entry
 	closed chan struct{}
 	once   sync.Once
 }
 
-func NewRunner(log *slog.Logger) *Runner {
+func NewRunner(log *logrus.Entry) *Runner {
 	return &Runner{log: log, closed: make(chan struct{})}
 }
 
 func (r *Runner) Go(ctx context.Context, name string, fn func(ctx context.Context)) {
 	select {
 	case <-r.closed:
-		r.log.WarnContext(ctx, "async runner is shutting down, task dropped", "task", name)
+		r.log.WithContext(ctx).WithField("task", name).Warn("async runner is shutting down, task dropped")
 		return
 	default:
 	}
@@ -44,13 +45,13 @@ func (r *Runner) Wait(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("async runner: %w", ctx.Err())
+		return errors.Wrap(ctx.Err(), "async runner")
 	}
 }
 
-func recoverAndLog(ctx context.Context, log *slog.Logger, name string) {
+func recoverAndLog(ctx context.Context, log *logrus.Entry, name string) {
 	if rec := recover(); rec != nil {
-		log.ErrorContext(ctx, "async task panicked", "task", name, "panic", rec, "stack", string(debug.Stack()))
+		log.WithContext(ctx).WithFields(logrus.Fields{"task": name, "panic": rec, "stack": string(debug.Stack())}).Error("async task panicked")
 	}
 }
 

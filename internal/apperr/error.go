@@ -1,8 +1,9 @@
 package apperr
 
 import (
-	"errors"
 	"fmt"
+
+	"github.com/pkg/errors"
 )
 
 type Error struct {

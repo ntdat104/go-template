@@ -2,11 +2,11 @@ package inbox
 
 import (
 	"context"
-	"fmt"
-	"log/slog"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/Shopify/sarama"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/internal/config"
 	"github.com/ntdat104/go-template/internal/domain"
@@ -26,16 +26,16 @@ type Service struct {
 	runner     *async.Runner
 	relay      config.Relay
 	processors map[domain.EventType]Processor
-	log        *slog.Logger
+	log        *logrus.Entry
 }
 
-func NewService(store *repository.Store, runner *async.Runner, relay config.Relay, log *slog.Logger) *Service {
+func NewService(store *repository.Store, runner *async.Runner, relay config.Relay, log *logrus.Entry) *Service {
 	return &Service{store: store, runner: runner, relay: relay, log: log, processors: map[domain.EventType]Processor{}}
 }
 
 func (s *Service) Register(t domain.EventType, p Processor) { s.processors[t] = p }
 
-func (s *Service) HandleRecord(ctx context.Context, r *kgo.Record) error {
+func (s *Service) HandleRecord(ctx context.Context, r *sarama.ConsumerMessage) error {
 	requestID := kafka.Header(r, outbox.HeaderRequestID)
 	if requestID == "" {
 		requestID = "N/A"
@@ -43,8 +43,9 @@ func (s *Service) HandleRecord(ctx context.Context, r *kgo.Record) error {
 	ctx = requestctx.WithRequestID(ctx, requestID)
 	eventType := domain.EventType(kafka.Header(r, outbox.HeaderEventType))
 
-	s.log.InfoContext(ctx, "inbox: received event", "topic", r.Topic, "partition", r.Partition, "offset", r.Offset,
-		"key", string(r.Key), "event_type", eventType)
+	s.log.WithContext(ctx).WithFields(logrus.Fields{
+		"topic": r.Topic, "partition": r.Partition, "offset": r.Offset, "key": string(r.Key), "event_type": eventType,
+	}).Info("inbox: received event")
 
 	row, err := s.store.InsertInboxEvent(ctx, db.InsertInboxEventParams{
 		Code:           idgen.New(),
@@ -61,11 +62,11 @@ func (s *Service) HandleRecord(ctx context.Context, r *kgo.Record) error {
 		Actor:          domain.SystemActor,
 	})
 	if repository.IsNoRows(err) {
-		s.log.InfoContext(ctx, "inbox: duplicate event ignored", "key", string(r.Key))
+		s.log.WithContext(ctx).WithField("key", string(r.Key)).Info("inbox: duplicate event ignored")
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inbox: insert: %w", err)
+		return errors.Wrap(err, "inbox: insert")
 	}
 	s.runner.Go(ctx, "inbox.process", func(ctx context.Context) { s.processNow(ctx, row.Code) })
 	return nil
@@ -77,7 +78,7 @@ func (s *Service) processNow(ctx context.Context, code string) {
 		return
 	}
 	if err != nil {
-		s.log.ErrorContext(ctx, "inbox: claim failed", "code", code, "error", err)
+		s.log.WithContext(ctx).WithField("code", code).WithError(err).Error("inbox: claim failed")
 		return
 	}
 	s.process(ctx, ev)
@@ -92,7 +93,7 @@ func (s *Service) RunSweeper(ctx context.Context) {
 		})
 		if err != nil {
 			if ctx.Err() == nil {
-				s.log.ErrorContext(ctx, "inbox sweeper: claim batch failed", "error", err)
+				s.log.WithContext(ctx).WithError(err).Error("inbox sweeper: claim batch failed")
 			}
 			return
 		}
@@ -106,29 +107,31 @@ func (s *Service) process(ctx context.Context, ev db.InboxEvent) {
 	start := time.Now()
 	err := s.run(ctx, ev)
 	if err != nil {
-		s.log.ErrorContext(ctx, "inbox: processing failed", "code", ev.Code, "attempt", ev.Attempts, "error", err)
+		s.log.WithContext(ctx).WithFields(logrus.Fields{"code": ev.Code, "attempt": ev.Attempts}).WithError(err).Error("inbox: processing failed")
 		msg := err.Error()
 		if mErr := s.store.MarkInboxFailed(ctx, db.MarkInboxFailedParams{Code: ev.Code, LastError: &msg}); mErr != nil {
-			s.log.ErrorContext(ctx, "inbox: mark failed", "code", ev.Code, "error", mErr)
+			s.log.WithContext(ctx).WithField("code", ev.Code).WithError(mErr).Error("inbox: mark failed")
 		}
 		return
 	}
 	if err := s.store.MarkInboxSucceeded(ctx, ev.Code); err != nil {
-		s.log.ErrorContext(ctx, "inbox: mark succeeded", "code", ev.Code, "error", err)
+		s.log.WithContext(ctx).WithField("code", ev.Code).WithError(err).Error("inbox: mark succeeded")
 		return
 	}
-	s.log.InfoContext(ctx, "inbox: processed", "code", ev.Code, "event_type", ev.EventType, "duration", time.Since(start))
+	s.log.WithContext(ctx).WithFields(logrus.Fields{
+		"code": ev.Code, "event_type": ev.EventType, "duration": time.Since(start).String(),
+	}).Info("inbox: processed")
 }
 
 func (s *Service) run(ctx context.Context, ev db.InboxEvent) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			err = fmt.Errorf("processor panic: %v", rec)
+			err = errors.Errorf("processor panic: %v", rec)
 		}
 	}()
 	p, ok := s.processors[ev.EventType]
 	if !ok {
-		s.log.WarnContext(ctx, "inbox: no processor registered, marking as done", "event_type", ev.EventType)
+		s.log.WithContext(ctx).WithField("event_type", ev.EventType).Warn("inbox: no processor registered, marking as done")
 		return nil
 	}
 	return p(ctx, ev)

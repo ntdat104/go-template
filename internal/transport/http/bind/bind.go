@@ -2,7 +2,6 @@ package bind
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"reflect"
@@ -11,8 +10,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
+	"github.com/gorilla/mux"
+	"github.com/pkg/errors"
 
 	"github.com/ntdat104/go-template/internal/apperr"
 )
@@ -177,7 +177,7 @@ func QueryString(r *http.Request, name, def string) string {
 }
 
 func PathInt64(r *http.Request, name string) (int64, error) {
-	n, err := strconv.ParseInt(chi.URLParam(r, name), 10, 64)
+	n, err := strconv.ParseInt(mux.Vars(r)[name], 10, 64)
 	if err != nil {
 		return 0, apperr.Wrap(err, apperr.InvalidPathVariable, name)
 	}

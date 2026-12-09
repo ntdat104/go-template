@@ -2,8 +2,9 @@ package semaphore
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"github.com/pkg/errors"
 )
 
 var ErrNotAcquired = errors.New("semaphore: permit not acquired")

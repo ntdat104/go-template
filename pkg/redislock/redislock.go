@@ -2,15 +2,15 @@ package redislock
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log/slog"
 	"math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/go-redis/redis/v8"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/pkg/idgen"
 )
@@ -40,7 +40,7 @@ func (e *TimeoutError) Is(target error) bool { return target == ErrNotAcquired }
 
 type Client struct {
 	rdb   redis.UniversalClient
-	log   *slog.Logger
+	log   *logrus.Entry
 	lease time.Duration
 }
 
@@ -48,7 +48,7 @@ type Option func(*Client)
 
 func WithLease(d time.Duration) Option { return func(c *Client) { c.lease = d } }
 
-func New(rdb redis.UniversalClient, log *slog.Logger, opts ...Option) *Client {
+func New(rdb redis.UniversalClient, log *logrus.Entry, opts ...Option) *Client {
 	c := &Client{rdb: rdb, log: log, lease: DefaultLease}
 	for _, o := range opts {
 		o(c)
@@ -75,17 +75,17 @@ func (c *Client) Acquire(ctx context.Context, key string, wait time.Duration) (*
 	for {
 		ok, err := c.rdb.SetNX(ctx, redisKey, token, c.lease).Result()
 		if err != nil {
-			return nil, fmt.Errorf("redislock: acquire %s: %w", key, err)
+			return nil, errors.Wrapf(err, "redislock: acquire %s", key)
 		}
 		if ok {
 			l := &Lock{c: c, key: key, redisKey: redisKey, token: token, stop: make(chan struct{}), done: make(chan struct{})}
 			go l.watchdog(context.WithoutCancel(ctx))
-			c.log.InfoContext(ctx, "[LOCK_ACQUIRED] key="+key)
+			c.log.WithContext(ctx).Info("[LOCK_ACQUIRED] key=" + key)
 			return l, nil
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			c.log.WarnContext(ctx, fmt.Sprintf("[LOCK_TIMEOUT] key=%s, waitTime=%d MILLISECONDS", key, wait.Milliseconds()))
+			c.log.WithContext(ctx).Warnf("[LOCK_TIMEOUT] key=%s, waitTime=%d MILLISECONDS", key, wait.Milliseconds())
 			return nil, &TimeoutError{Key: key, Wait: wait}
 		}
 		sleep := min(time.Duration(rand.Int64N(int64(backoff)))+minBackoff, remaining) //nolint:gosec
@@ -166,11 +166,11 @@ func (l *Lock) Release(ctx context.Context) error {
 		owned, err = l.compareAndDo(rctx, func(p redis.Pipeliner) { p.Del(rctx, l.redisKey) })
 		switch {
 		case err != nil:
-			l.c.log.ErrorContext(ctx, "[LOCK_RELEASE_FAILED] key="+l.key, "error", err)
+			l.c.log.WithContext(ctx).WithError(err).Error("[LOCK_RELEASE_FAILED] key=" + l.key)
 		case owned && !l.lost.Load():
-			l.c.log.InfoContext(ctx, "[LOCK_RELEASED] key="+l.key)
+			l.c.log.WithContext(ctx).Info("[LOCK_RELEASED] key=" + l.key)
 		default:
-			l.c.log.WarnContext(ctx, fmt.Sprintf("[LOCK_LEASE_EXPIRED] key=%s expired before the action finished", l.key))
+			l.c.log.WithContext(ctx).Warnf("[LOCK_LEASE_EXPIRED] key=%s expired before the action finished", l.key)
 		}
 	})
 	return err

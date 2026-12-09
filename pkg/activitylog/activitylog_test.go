@@ -6,14 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/mux"
+	"github.com/sirupsen/logrus"
 )
 
 type syncBuffer struct {
@@ -55,22 +55,26 @@ func payload(t *testing.T, msg, prefix string) map[string]any {
 }
 
 func newLogger(buf io.Writer) *Logger {
-	return New(slog.New(slog.NewJSONHandler(buf, nil)), "template", "1.0.0", nil)
+	l := logrus.New()
+	l.SetOutput(buf)
+	l.SetFormatter(&logrus.JSONFormatter{})
+	return New(logrus.NewEntry(l), "template", "1.0.0", nil)
 }
 
 func TestMiddlewareLogsRequestAndResponse(t *testing.T) {
 	buf := &syncBuffer{}
 	l := newLogger(buf)
-	r := chi.NewRouter()
-	r.With(l.Middleware).Post("/items/{id}", func(w http.ResponseWriter, r *http.Request) {
+	r := mux.NewRouter()
+	r.Use(l.Middleware)
+	r.HandleFunc("/items/{id}", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"meta":{"code":2000000},"data":` + string(body) + `}`))
-	})
-	r.With(l.Middleware).Get("/fail", func(w http.ResponseWriter, _ *http.Request) {
+	}).Methods(http.MethodPost)
+	r.HandleFunc("/fail", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		_, _ = w.Write([]byte(`{"meta":{"code":4090003,"message":"conflict"}}`))
-	})
+	}).Methods(http.MethodGet)
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/items/7?x=1", strings.NewReader(`{"a": 1}`)))

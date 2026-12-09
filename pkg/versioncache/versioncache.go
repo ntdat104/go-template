@@ -4,14 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/go-redis/redis/v8"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -22,11 +22,11 @@ const (
 
 type Cache struct {
 	rdb     redis.UniversalClient
-	log     *slog.Logger
+	log     *logrus.Entry
 	flights singleflight.Group
 }
 
-func New(rdb redis.UniversalClient, log *slog.Logger) *Cache {
+func New(rdb redis.UniversalClient, log *logrus.Entry) *Cache {
 	return &Cache{rdb: rdb, log: log}
 }
 
@@ -75,20 +75,20 @@ func Load[T any](ctx context.Context, c *Cache, k Key, loader func(ctx context.C
 		return loader(ctx)
 	}
 	if hit {
-		c.log.InfoContext(ctx, "[CACHE_DATA_HIT] key="+dataKey)
+		c.log.WithContext(ctx).Info("[CACHE_DATA_HIT] key=" + dataKey)
 		return cached, nil
 	}
-	c.log.InfoContext(ctx, "[CACHE_MISS] key="+dataKey)
+	c.log.WithContext(ctx).Info("[CACHE_MISS] key=" + dataKey)
 
 	res, err, _ := c.flights.Do(dataKey, func() (any, error) {
 		flightCtx := context.WithoutCancel(ctx)
 		if v, ok, rerr := read[T](flightCtx, c.rdb, dataKey); rerr != nil {
 			c.fallback(flightCtx, rerr)
 		} else if ok {
-			c.log.InfoContext(flightCtx, "[CACHE_SINGLE_FLIGHT_RECOVERY] key="+dataKey)
+			c.log.WithContext(flightCtx).Info("[CACHE_SINGLE_FLIGHT_RECOVERY] key=" + dataKey)
 			return v, nil
 		}
-		c.log.InfoContext(flightCtx, "[SINGLE_FLIGHT] Only one thread fetching DB for: "+dataKey)
+		c.log.WithContext(flightCtx).Info("[SINGLE_FLIGHT] Only one thread fetching DB for: " + dataKey)
 		v, lerr := loader(flightCtx)
 		if lerr != nil {
 			return v, lerr
@@ -138,7 +138,7 @@ func read[T any](ctx context.Context, rdb redis.UniversalClient, dataKey string)
 		return v, false, err
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
-		return v, false, fmt.Errorf("versioncache: decode %s: %w", dataKey, err)
+		return v, false, errors.Wrapf(err, "versioncache: decode %s", dataKey)
 	}
 	return v, true, nil
 }
@@ -166,7 +166,7 @@ func (c *Cache) Bump(ctx context.Context, entity, scope string) {
 		c.fallback(ctx, err)
 		return
 	}
-	c.log.InfoContext(ctx, fmt.Sprintf("[CACHE_BUMP] key=%s, version=%d", versionKey, incr.Val()))
+	c.log.WithContext(ctx).Infof("[CACHE_BUMP] key=%s, version=%d", versionKey, incr.Val())
 }
 
 type AfterCommitter interface {
@@ -183,5 +183,5 @@ func (c *Cache) BumpAfterCommit(ctx context.Context, tx AfterCommitter, entity, 
 }
 
 func (c *Cache) fallback(ctx context.Context, err error) {
-	c.log.ErrorContext(ctx, "[CACHE_FALLBACK] Error occurred → fallback to DB", "error", err)
+	c.log.WithContext(ctx).WithError(err).Error("[CACHE_FALLBACK] Error occurred → fallback to DB")
 }

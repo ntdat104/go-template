@@ -2,154 +2,226 @@ package kafka
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log/slog"
-	"sync/atomic"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kadm"
-	"github.com/twmb/franz-go/pkg/kerr"
-	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/Shopify/sarama"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 
 	"github.com/ntdat104/go-template/internal/config"
 )
 
 const DLTSuffix = ".DLT"
 
-func NewProducer(cfg config.Kafka) (*kgo.Client, error) {
-	cl, err := kgo.NewClient(
-		kgo.SeedBrokers(cfg.Brokers...),
-		kgo.RequiredAcks(kgo.AllISRAcks()),
-		kgo.ProducerBatchCompression(kgo.Lz4Compression()),
-		kgo.ProducerLinger(10*time.Millisecond),
-		kgo.RecordDeliveryTimeout(2*time.Minute),
-	)
+func baseConfig(cfg config.Kafka) (*sarama.Config, error) {
+	sc := sarama.NewConfig()
+	version, err := sarama.ParseKafkaVersion(cfg.Version)
 	if err != nil {
-		return nil, fmt.Errorf("kafka: new producer: %w", err)
+		return nil, errors.Wrap(err, "kafka: version")
 	}
-	return cl, nil
+	sc.Version = version
+	sc.ClientID = cfg.ConsumerGroup
+	return sc, nil
 }
 
-func EnsureTopics(ctx context.Context, cl *kgo.Client, cfg config.Kafka, topics ...string) error {
-	adm := kadm.NewClient(cl)
-	all := make([]string, 0, len(topics)*2)
-	for _, t := range topics {
-		all = append(all, t)
-		if cfg.DeadLetterEnabled {
-			all = append(all, t+DLTSuffix)
-		}
-	}
-	res, err := adm.CreateTopics(ctx, cfg.TopicPartitions, cfg.TopicReplicas, nil, all...)
+type Producer struct {
+	client   sarama.Client
+	producer sarama.SyncProducer
+	timeout  time.Duration
+}
+
+func NewProducer(cfg config.Kafka) (*Producer, error) {
+	sc, err := baseConfig(cfg)
 	if err != nil {
-		return fmt.Errorf("kafka: create topics: %w", err)
+		return nil, err
 	}
-	for _, r := range res.Sorted() {
-		if r.Err != nil && !errors.Is(r.Err, kerr.TopicAlreadyExists) {
-			return fmt.Errorf("kafka: create topic %s: %w", r.Topic, r.Err)
+	sc.Producer.RequiredAcks = sarama.WaitForAll
+	sc.Producer.Idempotent = true
+	sc.Producer.Retry.Max = 5
+	sc.Net.MaxOpenRequests = 1
+	sc.Producer.Compression = sarama.CompressionLZ4
+	sc.Producer.Flush.Frequency = 10 * time.Millisecond
+	sc.Producer.Return.Successes = true
+	sc.Producer.Return.Errors = true
+
+	client, err := sarama.NewClient(cfg.Brokers, sc)
+	if err != nil {
+		return nil, errors.Wrap(err, "kafka: new client")
+	}
+	producer, err := sarama.NewSyncProducerFromClient(client)
+	if err != nil {
+		_ = client.Close()
+		return nil, errors.Wrap(err, "kafka: new producer")
+	}
+	return &Producer{client: client, producer: producer, timeout: cfg.ProduceTimeout}, nil
+}
+
+func (p *Producer) Send(ctx context.Context, msg *sarama.ProducerMessage) error {
+	if p.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, p.timeout)
+		defer cancel()
+	}
+	return withContext(ctx, func() error {
+		_, _, err := p.producer.SendMessage(msg)
+		return err
+	})
+}
+
+func (p *Producer) Ping(ctx context.Context) error {
+	return withContext(ctx, func() error { return p.client.RefreshMetadata() })
+}
+
+func (p *Producer) Close() error {
+	perr := p.producer.Close()
+	if cerr := p.client.Close(); cerr != nil && !errors.Is(cerr, sarama.ErrClosedClient) && perr == nil {
+		return cerr
+	}
+	return perr
+}
+
+func withContext(ctx context.Context, fn func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func EnsureTopics(cfg config.Kafka, topics ...string) error {
+	sc, err := baseConfig(cfg)
+	if err != nil {
+		return err
+	}
+	admin, err := sarama.NewClusterAdmin(cfg.Brokers, sc)
+	if err != nil {
+		return errors.Wrap(err, "kafka: new admin")
+	}
+	defer admin.Close()
+
+	for _, t := range topics {
+		names := []string{t}
+		if cfg.DeadLetterEnabled {
+			names = append(names, t+DLTSuffix)
+		}
+		for _, name := range names {
+			err := admin.CreateTopic(name, &sarama.TopicDetail{
+				NumPartitions: cfg.TopicPartitions, ReplicationFactor: cfg.TopicReplicas,
+			}, false)
+			if err != nil && !errors.Is(err, sarama.ErrTopicAlreadyExists) {
+				return errors.Wrapf(err, "kafka: create topic %s", name)
+			}
 		}
 	}
 	return nil
 }
 
-func Header(r *kgo.Record, key string) string {
-	for i := len(r.Headers) - 1; i >= 0; i-- {
-		if r.Headers[i].Key == key {
-			return string(r.Headers[i].Value)
+func Header(m *sarama.ConsumerMessage, key string) string {
+	for i := len(m.Headers) - 1; i >= 0; i-- {
+		if string(m.Headers[i].Key) == key {
+			return string(m.Headers[i].Value)
 		}
 	}
 	return ""
 }
 
-type Handler func(ctx context.Context, r *kgo.Record) error
+type Handler func(ctx context.Context, m *sarama.ConsumerMessage) error
 
 type Consumer struct {
-	cl       *kgo.Client
-	producer *kgo.Client
+	group    sarama.ConsumerGroup
+	producer *Producer
 	handler  Handler
+	topics   []string
 	cfg      config.Kafka
-	log      *slog.Logger
-	started  atomic.Bool
+	log      *logrus.Entry
 	done     chan struct{}
 }
 
-func NewConsumer(cfg config.Kafka, producer *kgo.Client, handler Handler, log *slog.Logger, topics ...string) (*Consumer, error) {
-	cl, err := kgo.NewClient(
-		kgo.SeedBrokers(cfg.Brokers...),
-		kgo.ConsumerGroup(cfg.ConsumerGroup),
-		kgo.ConsumeTopics(topics...),
-		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
-		kgo.DisableAutoCommit(),
-
-		kgo.BlockRebalanceOnPoll(),
-	)
+func NewConsumer(cfg config.Kafka, producer *Producer, handler Handler, log *logrus.Entry, topics ...string) (*Consumer, error) {
+	sc, err := baseConfig(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("kafka: new consumer: %w", err)
+		return nil, err
 	}
-	return &Consumer{cl: cl, producer: producer, handler: handler, cfg: cfg, log: log, done: make(chan struct{})}, nil
+	sc.Consumer.Offsets.Initial = sarama.OffsetOldest
+	sc.Consumer.Offsets.AutoCommit.Enable = true
+	sc.Consumer.Offsets.Retention = 7 * 24 * time.Hour
+	sc.Consumer.Return.Errors = true
+
+	group, err := sarama.NewConsumerGroup(cfg.Brokers, cfg.ConsumerGroup, sc)
+	if err != nil {
+		return nil, errors.Wrap(err, "kafka: new consumer group")
+	}
+	return &Consumer{
+		group: group, producer: producer, handler: handler, topics: topics, cfg: cfg, log: log, done: make(chan struct{}),
+	}, nil
 }
 
 func (c *Consumer) Run(ctx context.Context) error {
-	c.started.Store(true)
 	defer close(c.done)
+	go func() {
+		for err := range c.group.Errors() {
+			c.log.WithContext(ctx).WithError(err).Error("kafka consumer error")
+		}
+	}()
 	for {
-		fetches := c.cl.PollRecords(ctx, c.cfg.MaxPollRecords)
-		if fetches.IsClientClosed() || ctx.Err() != nil {
+		if err := c.group.Consume(ctx, c.topics, c); err != nil {
+			if errors.Is(err, sarama.ErrClosedConsumerGroup) {
+				return nil
+			}
+			c.log.WithContext(ctx).WithError(err).Error("kafka consume failed")
+			select {
+			case <-ctx.Done():
+			case <-time.After(c.cfg.RetryInitial):
+			}
+		}
+		if ctx.Err() != nil {
 			return nil
 		}
-		fetches.EachError(func(topic string, partition int32, err error) {
-			c.log.ErrorContext(ctx, "kafka fetch error", "topic", topic, "partition", partition, "error", err)
-		})
-
-		done := make(chan []*kgo.Record)
-		n := 0
-		fetches.EachPartition(func(p kgo.FetchTopicPartition) {
-			if len(p.Records) == 0 {
-				return
-			}
-			n++
-			go func() { done <- c.handlePartition(ctx, p.Records) }()
-		})
-		var handled []*kgo.Record
-		for range n {
-			handled = append(handled, <-done...)
-		}
-
-		if len(handled) > 0 {
-			commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			if err := c.cl.CommitRecords(commitCtx, handled...); err != nil {
-				c.log.ErrorContext(ctx, "kafka commit failed", "error", err)
-			}
-			cancel()
-		}
-		c.cl.AllowRebalance()
 	}
 }
 
-func (c *Consumer) handlePartition(ctx context.Context, records []*kgo.Record) []*kgo.Record {
-	for i, r := range records {
-		if err := c.handleWithRetry(ctx, r); err != nil {
-			if ctx.Err() != nil || !c.deadLetter(ctx, r, err) {
-				return records[:i]
+func (c *Consumer) Setup(sarama.ConsumerGroupSession) error { return nil }
+
+func (c *Consumer) Cleanup(sarama.ConsumerGroupSession) error { return nil }
+
+func (c *Consumer) ConsumeClaim(session sarama.ConsumerGroupSession, claim sarama.ConsumerGroupClaim) error {
+	ctx := session.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case m, ok := <-claim.Messages():
+			if !ok {
+				return nil
 			}
+			if err := c.handleWithRetry(ctx, m); err != nil {
+				if ctx.Err() != nil || !c.deadLetter(ctx, m, err) {
+					return nil
+				}
+			}
+			session.MarkMessage(m, "")
 		}
 	}
-	return records
 }
 
-func (c *Consumer) handleWithRetry(ctx context.Context, r *kgo.Record) error {
+func (c *Consumer) handleWithRetry(ctx context.Context, m *sarama.ConsumerMessage) error {
 	backoff := c.cfg.RetryInitial
 	deadline := time.Now().Add(c.cfg.RetryMaxElapsed)
 	for attempt := 1; ; attempt++ {
-		err := c.safeHandle(ctx, r)
+		err := c.safeHandle(ctx, m)
 		if err == nil {
 			return nil
 		}
 		if time.Now().Add(backoff).After(deadline) || ctx.Err() != nil {
 			return err
 		}
-		c.log.WarnContext(ctx, "kafka retry", "attempt", attempt, "topic", r.Topic, "partition", r.Partition,
-			"offset", r.Offset, "key", string(r.Key), "error", err)
+		c.log.WithContext(ctx).WithFields(logrus.Fields{
+			"attempt": attempt, "topic": m.Topic, "partition": m.Partition, "offset": m.Offset, "key": string(m.Key),
+		}).WithError(err).Warn("kafka retry")
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -159,39 +231,43 @@ func (c *Consumer) handleWithRetry(ctx context.Context, r *kgo.Record) error {
 	}
 }
 
-func (c *Consumer) safeHandle(ctx context.Context, r *kgo.Record) (err error) {
+func (c *Consumer) safeHandle(ctx context.Context, m *sarama.ConsumerMessage) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			err = fmt.Errorf("handler panic: %v", rec)
+			err = errors.Errorf("handler panic: %v", rec)
 		}
 	}()
-	return c.handler(ctx, r)
+	return c.handler(ctx, m)
 }
 
-func (c *Consumer) deadLetter(ctx context.Context, r *kgo.Record, cause error) bool {
-	c.log.ErrorContext(ctx, "kafka record exhausted retries", "topic", r.Topic, "partition", r.Partition,
-		"offset", r.Offset, "key", string(r.Key), "error", cause, "dlt", c.cfg.DeadLetterEnabled)
+func (c *Consumer) deadLetter(ctx context.Context, m *sarama.ConsumerMessage, cause error) bool {
+	c.log.WithContext(ctx).WithFields(logrus.Fields{
+		"topic": m.Topic, "partition": m.Partition, "offset": m.Offset, "key": string(m.Key), "dlt": c.cfg.DeadLetterEnabled,
+	}).WithError(cause).Error("kafka record exhausted retries")
 	if !c.cfg.DeadLetterEnabled {
 		return true
 	}
-	headers := append([]kgo.RecordHeader{}, r.Headers...)
+	headers := make([]sarama.RecordHeader, 0, len(m.Headers)+4)
+	for _, h := range m.Headers {
+		headers = append(headers, *h)
+	}
 	headers = append(headers,
-		kgo.RecordHeader{Key: "dlt-original-topic", Value: []byte(r.Topic)},
-		kgo.RecordHeader{Key: "dlt-original-partition", Value: fmt.Appendf(nil, "%d", r.Partition)},
-		kgo.RecordHeader{Key: "dlt-original-offset", Value: fmt.Appendf(nil, "%d", r.Offset)},
-		kgo.RecordHeader{Key: "dlt-exception-message", Value: []byte(cause.Error())},
+		sarama.RecordHeader{Key: []byte("dlt-original-topic"), Value: []byte(m.Topic)},
+		sarama.RecordHeader{Key: []byte("dlt-original-partition"), Value: fmt.Appendf(nil, "%d", m.Partition)},
+		sarama.RecordHeader{Key: []byte("dlt-original-offset"), Value: fmt.Appendf(nil, "%d", m.Offset)},
+		sarama.RecordHeader{Key: []byte("dlt-exception-message"), Value: []byte(cause.Error())},
 	)
-	dlt := &kgo.Record{Topic: r.Topic + DLTSuffix, Key: r.Key, Value: r.Value, Headers: headers}
+	dlt := &sarama.ProducerMessage{
+		Topic: m.Topic + DLTSuffix, Key: sarama.ByteEncoder(m.Key), Value: sarama.ByteEncoder(m.Value), Headers: headers,
+	}
 
 	backoff := c.cfg.RetryInitial
 	for {
-		pctx, cancel := context.WithTimeout(ctx, c.cfg.ProduceTimeout)
-		err := c.producer.ProduceSync(pctx, dlt).FirstErr()
-		cancel()
+		err := c.producer.Send(ctx, dlt)
 		if err == nil {
 			return true
 		}
-		c.log.ErrorContext(ctx, "kafka publish to DLT failed", "error", err)
+		c.log.WithContext(ctx).WithError(err).Error("kafka publish to DLT failed")
 		select {
 		case <-ctx.Done():
 			return false
@@ -202,19 +278,20 @@ func (c *Consumer) deadLetter(ctx context.Context, r *kgo.Record, cause error) b
 }
 
 func (c *Consumer) Close(ctx context.Context) {
-	if c.started.Load() {
-		select {
-		case <-c.done:
-		case <-ctx.Done():
-			c.log.Warn("kafka consumer did not stop in time")
-		}
-	}
-
-	closed := make(chan struct{})
-	go func() { c.cl.CloseAllowingRebalance(); close(closed) }()
+	closed := make(chan error, 1)
+	go func() { closed <- c.group.Close() }()
 	select {
-	case <-closed:
+	case err := <-closed:
+		if err != nil {
+			c.log.WithContext(ctx).WithError(err).Warn("kafka consumer close failed")
+		}
 	case <-ctx.Done():
-		c.log.Warn("kafka consumer close timed out")
+		c.log.WithContext(ctx).Warn("kafka consumer close timed out")
+		return
+	}
+	select {
+	case <-c.done:
+	case <-ctx.Done():
+		c.log.WithContext(ctx).Warn("kafka consumer did not stop in time")
 	}
 }

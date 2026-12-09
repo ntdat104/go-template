@@ -3,10 +3,11 @@ package randomuser
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+
+	"github.com/pkg/errors"
 
 	"github.com/ntdat104/go-template/internal/apperr"
 )
@@ -19,7 +20,7 @@ type Client struct {
 func New(httpClient *http.Client, baseURL string) (*Client, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("randomuser: base url: %w", err)
+		return nil, errors.Wrap(err, "randomuser: base url")
 	}
 	return &Client{http: httpClient, baseURL: u}, nil
 }
@@ -39,11 +40,11 @@ func (c *Client) Generate(ctx context.Context) (map[string]any, error) {
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return nil, apperr.Wrap(fmt.Errorf("randomuser: status %d: %s", resp.StatusCode, body), apperr.ExternalServiceError)
+		return nil, apperr.Wrap(errors.Errorf("randomuser: status %d: %s", resp.StatusCode, body), apperr.ExternalServiceError)
 	}
 	var out map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, apperr.Wrap(fmt.Errorf("randomuser: decode: %w", err), apperr.ExternalServiceError)
+		return nil, apperr.Wrap(errors.Wrap(err, "randomuser: decode"), apperr.ExternalServiceError)
 	}
 	return out, nil
 }
